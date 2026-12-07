@@ -44,8 +44,8 @@ Live dashboard, print-agent status, filters + search, new-order alerts, one-clic
 print history with filters, totals and CSV export (`HISTORY_FILE` env keeps history across restarts when the disk persists).
 
 ## Notes
-- Both-sides printing asks the Windows driver for long-edge duplex. If a driver refuses (some HP V4 drivers do),
-  the job is printed one-sided and the history shows a note. Run `agent/tests` for the printing logic tests.
+- Sides are forced per job (one-sided = simplex, both sides = long-edge duplex). If the driver refuses (some HP V4 drivers do),
+  the queue's saved setting is used; one-sided on a two-sided queue is made by leaving each back page blank, and the history shows a note. Run `agent/tests` for the printing logic tests.
 - Paid orders wait up to 24 h (`PAID_JOB_TTL_SECONDS`) for the agent; unpaid orders expire after 1 h.
 - Orders live in server memory only; a restart/sleep clears them. Single worker is required.
 - Not hardened for heavy public use; review before taking real customers.

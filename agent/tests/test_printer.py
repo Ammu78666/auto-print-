@@ -18,7 +18,7 @@ class FakeDC:
     def DeleteDC(self): self.log.append("DeleteDC")
 
 
-def install(duplex_ok=True, fail_on_page=None):
+def install(duplex_ok=True, fail_on_page=None, refuse=False, queue_duplex=1):
     log, state = [], {"devmodes": []}
     ns = types.SimpleNamespace
     con = ns(DC_DUPLEX=7, DMDUP_VERTICAL=2, DM_DUPLEX=0x1000, DM_IN_BUFFER=8, DM_OUT_BUFFER=2)
@@ -27,9 +27,13 @@ def install(duplex_ok=True, fail_on_page=None):
     w32print.GetDefaultPrinter = lambda: "HP"
     w32print.OpenPrinter = lambda n: 1
     w32print.ClosePrinter = lambda h: None
-    w32print.GetPrinter = lambda h, l: {"pPortName": "IP_1"}
+    w32print.GetPrinter = lambda h, l: {"pPortName": "IP_1", "pDevMode": ns(Duplex=queue_duplex)}
     w32print.DeviceCapabilities = lambda *a: 1 if duplex_ok else 0
-    w32print.DocumentProperties = lambda *a: dm
+    def docprops(hwnd, ph, name, out, inp, mode):
+        if mode == 0: return ns(Duplex=queue_duplex, Fields=0)
+        if refuse: raise RuntimeError("driver rejected DEVMODE")
+        return dm
+    w32print.DocumentProperties = docprops
     w32ui = types.ModuleType("win32ui"); w32ui.CreateDCFromHandle = lambda h: state.setdefault("dc", FakeDC(log, fail_on_page))
     w32gui = types.ModuleType("win32gui")
     def create_dc(drv, dev, devmode): state["devmodes"].append(devmode); return 99
@@ -51,10 +55,25 @@ def pdf(pages):
 
 
 class PrinterTests(unittest.TestCase):
-    def test_one_sided_uses_no_devmode(self):
-        p, log, st = install()
+    def test_one_sided_forces_simplex_devmode(self):
+        p, log, st = install(queue_duplex=2)       # queue saved as two-sided, job still asks for one-sided
         self.assertEqual(p.print_pdf_from_memory(pdf(2), 1, "one", "color"), "")
-        self.assertEqual(st["devmodes"], [None]); self.assertEqual(log.count("StartPage"), 2); self.assertIn("EndDoc", log)
+        self.assertEqual(st["devmodes"][0].Duplex, 1); self.assertEqual(log.count("StartPage"), 2); self.assertIn("EndDoc", log)
+
+    def test_one_sided_refused_on_duplex_queue_leaves_backs_blank(self):
+        p, log, st = install(refuse=True, queue_duplex=2)
+        note = p.print_pdf_from_memory(pdf(2), 1, "one")
+        self.assertEqual(log.count("StartPage"), 4)            # 2 pages + 2 blank backs
+        self.assertIn("blank", note); self.assertEqual(st["devmodes"], [None])
+
+    def test_one_sided_refused_on_simplex_queue_prints_plain(self):
+        p, log, st = install(refuse=True, queue_duplex=1)
+        self.assertEqual(p.print_pdf_from_memory(pdf(2), 1, "one"), ""); self.assertEqual(log.count("StartPage"), 2)
+
+    def test_two_sided_refused_but_queue_is_duplex_is_still_two_sided(self):
+        p, log, st = install(refuse=True, queue_duplex=2)
+        self.assertEqual(p.print_pdf_from_memory(pdf(3), 2, "two"), "")
+        self.assertEqual(log.count("StartPage"), 7)            # 6 pages + 1 spacer between copies
 
     def test_two_sided_requests_vertical_duplex(self):
         p, log, st = install()
@@ -62,7 +81,7 @@ class PrinterTests(unittest.TestCase):
         self.assertEqual(st["devmodes"][0].Duplex, 2)
 
     def test_two_sided_falls_back_with_note_when_driver_refuses(self):
-        p, log, st = install(duplex_ok=False)
+        p, log, st = install(duplex_ok=False, queue_duplex=1)
         note = p.print_pdf_from_memory(pdf(1), 1, "two")
         self.assertIn("one-sided", note); self.assertEqual(st["devmodes"], [None]); self.assertEqual(log.count("StartPage"), 1)
 

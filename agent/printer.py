@@ -1,7 +1,9 @@
 """Windows printing for the AMANATH print agent.
 
 print_pdf_from_memory(raw, copies, sides="one", color="color") -> note (str)
-  sides: "one" | "two"  (two = both sides, long-edge binding)
+  sides: "one" | "two"  (two = both sides, long-edge binding). Forced per job; if the driver
+         refuses, the queue's saved setting is used, and one-sided on a two-sided queue is
+         produced by leaving the back of each sheet blank.
   color: "color" | "bw"
 Returns a short note ("" when everything went as requested), e.g. when the printer
 driver refused two-sided and the job was printed one-sided instead.
@@ -11,28 +13,45 @@ import fitz
 from PIL import Image
 
 
-def _duplex_devmode(printer):
-    """Return a DEVMODE asking for two-sided printing, or raise if the driver can't do it."""
+def _devmode(printer, duplex):
+    """DEVMODE forcing duplex: 1 = one-sided, 2 = two-sided (long edge). Raises if the driver refuses."""
     import win32print, win32con
     ph = win32print.OpenPrinter(printer)
     try:
-        port = win32print.GetPrinter(ph, 2).get("pPortName", "")
-        try:  # DC_DUPLEX: 1 when the printer has a duplex unit
-            if win32print.DeviceCapabilities(printer, port, win32con.DC_DUPLEX, None) != 1:
-                raise RuntimeError("printer reports no duplex unit")
-        except RuntimeError:
-            raise
-        except Exception:
-            pass  # capability query unsupported by driver: try the DEVMODE anyway
+        if duplex > 1:
+            port = win32print.GetPrinter(ph, 2).get("pPortName", "")
+            try:  # DC_DUPLEX: 1 when the printer has a duplex unit
+                if win32print.DeviceCapabilities(printer, port, win32con.DC_DUPLEX, None) != 1:
+                    raise RuntimeError("printer reports no duplex unit")
+            except RuntimeError:
+                raise
+            except Exception:
+                pass  # capability query unsupported by driver: try the DEVMODE anyway
         dm = win32print.DocumentProperties(0, ph, printer, None, None, 0)  # driver defaults
-        dm.Duplex = win32con.DMDUP_VERTICAL                                  # long-edge flip
+        dm.Duplex = duplex
         dm.Fields |= win32con.DM_DUPLEX
         win32print.DocumentProperties(0, ph, printer, dm, dm, win32con.DM_IN_BUFFER | win32con.DM_OUT_BUFFER)
-        if dm.Duplex != win32con.DMDUP_VERTICAL:
-            raise RuntimeError("driver reset duplex setting")
+        if dm.Duplex != duplex:
+            raise RuntimeError("driver reset the duplex setting")
         return dm
     finally:
         win32print.ClosePrinter(ph)
+
+
+def _queue_duplex(printer):
+    """The duplex mode saved in the Windows queue's Printing Preferences (1 one-sided, 2/3 two-sided) or None."""
+    import win32print
+    try:
+        ph = win32print.OpenPrinter(printer)
+        try:
+            dm = win32print.GetPrinter(ph, 2).get("pDevMode")
+            if dm is None:
+                dm = win32print.DocumentProperties(0, ph, printer, None, None, 0)
+            return int(dm.Duplex)
+        finally:
+            win32print.ClosePrinter(ph)
+    except Exception:
+        return None
 
 
 def print_pdf_from_memory(raw, copies, sides="one", color="color"):
@@ -43,17 +62,31 @@ def print_pdf_from_memory(raw, copies, sides="one", color="color"):
 
     printer = os.environ.get("PRINTER_NAME", "") or win32print.GetDefaultPrinter()
     note = ""
-    hdc = None
-    if sides == "two":
-        try:
-            hdc = win32gui.CreateDC("WINSPOOL", printer, _duplex_devmode(printer))
-        except Exception as e:  # some V4 drivers reject per-job DEVMODE negotiation
-            note = "Two-sided was refused by the printer driver (%s); printed one-sided." % str(e)[:80]
-            hdc = None
-    if hdc is None:
-        # Plain queue preferences. Set Windows Printing Preferences to One-sided if one-sided is wanted.
+    blank_back = False      # simulate one-sided on a two-sided queue by leaving every back page blank
+    two_sided = False
+    want = 2 if sides == "two" else 1
+    try:
+        hdc = win32gui.CreateDC("WINSPOOL", printer, _devmode(printer, want))   # per-job setting honoured
+        two_sided = want == 2
+    except Exception as e:
+        # Some HP V4 drivers refuse per-job DEVMODE. Fall back to the queue's saved preferences,
+        # and make the result match what the customer chose whenever that is possible.
         hdc = win32gui.CreateDC("WINSPOOL", printer, None)
-    two_sided = sides == "two" and not note
+        qd = _queue_duplex(printer)
+        queue_duplex = qd in (2, 3)
+        if sides == "one":
+            if queue_duplex:
+                blank_back = True
+                note = "Printer queue is set to two-sided; one-sided done by leaving the back of each sheet blank."
+            elif qd != 1:
+                note = "Could not confirm one-sided (%s); used printer defaults." % str(e)[:60]
+        else:
+            if queue_duplex:
+                two_sided = True
+            elif qd == 1:
+                note = "Two-sided refused by the driver (%s); printed one-sided." % str(e)[:60]
+            else:
+                note = "Could not confirm two-sided (%s); used printer defaults." % str(e)[:60]
 
     doc = fitz.open(stream=raw, filetype="pdf")
     dc = win32ui.CreateDCFromHandle(hdc)
@@ -77,6 +110,9 @@ def print_pdf_from_memory(raw, copies, sides="one", color="color"):
                 dc.StartPage()
                 ImageWin.Dib(im).draw(dc.GetHandleOutput(), (x, y, x + im.width, y + im.height))
                 dc.EndPage()
+                if blank_back:
+                    dc.StartPage()
+                    dc.EndPage()
             # odd page count in duplex: blank back so the next copy starts on a fresh sheet
             if two_sided and len(doc) % 2 == 1 and c < copies - 1:
                 dc.StartPage()
