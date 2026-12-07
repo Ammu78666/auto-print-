@@ -21,6 +21,25 @@ def call(path, data=None):
         return r.read()
 
 print("AMANATH print agent running ->", SERVER)
+# ---- startup self-check: shows exactly what is wrong ----
+try:
+    import win32print
+    names = [p[2] for p in win32print.EnumPrinters(2 | 4)]
+    want = os.environ.get("PRINTER_NAME", "")
+    print("Printers on this PC:"); [print("   -", n) for n in names]
+    if want and want not in names:
+        print("\n!!! PRINTER_NAME in .env does not match any printer above. Copy the exact name.\n")
+    elif not want:
+        print("PRINTER_NAME empty -> using Windows default printer:", win32print.GetDefaultPrinter())
+except Exception as e:
+    print("!!! Windows printing not available (run this on the Windows PC with pywin32):", e)
+try:
+    call("/agent/next"); print("Server connection + AGENT_TOKEN: OK")
+except urllib.error.HTTPError as e:
+    print("!!! Server says HTTP %s. %s" % (e.code, "AGENT_TOKEN does not match Render's AGENT_TOKEN." if e.code == 401 else ""))
+except Exception as e:
+    print("!!! Cannot reach SERVER_URL:", e)
+print("Waiting for paid orders (approve payment in /admin)...")
 while True:
     try:
         job = json.loads(call("/agent/next"))
