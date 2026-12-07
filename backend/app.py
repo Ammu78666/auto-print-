@@ -33,6 +33,13 @@ AGENT_TOKEN=env("AGENT_TOKEN","")
 MAX_PAGES=int(env("MAX_PAGES","100"))
 JOB_TTL=int(env("JOB_TTL_SECONDS","3600"))
 jobs={}; lock=threading.RLock(); attempts={}; last_agent_poll=[0.0]
+history=[]   # recent finished orders (metadata only, never document data)
+TZ_MIN=int(env("TZ_OFFSET_MINUTES","330"))   # shop timezone (default IST)
+def local_day(ts): return int((ts+TZ_MIN*60)//86400)
+def log_history(j,result):
+    with lock:
+        history.insert(0,{"id":j["id"],"pages":j["pages"],"copies":j["copies"],"amount":j["amount"],"file_type":j["file_type"],"result":result,"at":time.time()})
+        del history[200:]
 logging.getLogger("werkzeug").setLevel(logging.ERROR)
 
 def csrf_token():
@@ -113,7 +120,7 @@ def create_order():
             out=fitz.open()
             for f in uploads:
                 name=(f.filename or "").lower()
-                if not name.endswith((".png",".jpg",".jpeg")): raise ValueError("Supported photo formats: PNG, JPG and JPEG.")
+                if not name.endswith((".png",".jpg",".jpeg",".jpe")): raise ValueError("Supported photo formats: PNG, JPG and JPEG.")
                 data=f.read()
                 if not data: raise ValueError("One of the selected photos is empty.")
                 im=Image.open(io.BytesIO(data))
@@ -144,13 +151,20 @@ def qr(oid):
     uri="upi://pay?"+urlencode({"pa":UPI_ID,"pn":SHOP_NAME,"am":f'{j["amount"]:.2f}',"cu":"INR","tn":f"PRINT_{oid}"})
     im=qrcode.make(uri); b=io.BytesIO(); im.save(b,format="PNG"); b.seek(0)
     return send_file(b,mimetype="image/png",max_age=0)
+def _today_stats():
+    d=local_day(time.time())
+    with lock: h=[x for x in history if local_day(x["at"])==d]
+    pr=[x for x in h if x["result"]=="PRINTED"]
+    return {"printed":len(pr),"pages":sum(x["pages"]*x["copies"] for x in pr),"revenue":round(sum(x["amount"] for x in pr),2),"rejected":sum(x["result"]=="REJECTED" for x in h)}
 @app.get("/api/admin/orders")
 def admin_orders():
     if not session.get("admin"): return jsonify(error="Not signed in"),401
     with lock: rows=[{k:v for k,v in j.items() if k not in ("data","created","claimed")}|{"age":int(time.time()-j["created"])} for j in jobs.values()]
     rows.sort(key=lambda x:x["id"],reverse=True)
     return jsonify(jobs=rows,total=len(rows),pending=sum(x["status"]=="PAYMENT_PENDING" for x in rows),
-      revenue=sum(x["amount"] for x in rows),agent_online=time.time()-last_agent_poll[0]<20)
+      revenue=sum(x["amount"] for x in rows),agent_online=time.time()-last_agent_poll[0]<20,
+      queued=sum(x["status"]=="QUEUED" for x in rows),printing=sum(x["status"]=="PRINTING" for x in rows),errors=sum(x["status"]=="PRINT_ERROR" for x in rows),
+      today=_today_stats(),history=history[:100],server_time=time.time())
 @app.post("/api/admin/login")
 def login():
     if not rate_limit("login:"+request.remote_addr,8): return jsonify(error="Too many login attempts. Wait and retry."),429
@@ -173,7 +187,9 @@ def approve(oid):
 @app.post("/api/admin/orders/<oid>/reject")
 @admin_required
 def reject(oid):
-    with lock: jobs.pop(oid,None)
+    with lock:
+        j=jobs.pop(oid,None)
+        if j: log_history(j,"REJECTED")
     return jsonify(ok=True)
 @app.post("/api/admin/orders/<oid>/print")
 @admin_required
@@ -217,7 +233,7 @@ def agent_done(oid):
     with lock:
         j=jobs.get(oid)
         if not j: return jsonify(ok=True)
-        if body.get("ok"): jobs.pop(oid,None)
+        if body.get("ok"): log_history(jobs.pop(oid),"PRINTED")
         else: j["status"]="PRINT_ERROR"; j["last_error"]=str(body.get("error",""))[:300]
     return jsonify(ok=True)
 @app.get("/health")

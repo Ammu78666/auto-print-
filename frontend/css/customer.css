@@ -53,3 +53,11 @@ footer b{display:block;color:#fff;font-size:19px;font-weight:600;margin-bottom:8
 
 @media(min-width:600px){.photo-list{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:640px){.hero h1{font-size:40px}.hero .muted{font-size:16px}.panel.hero{padding-top:40px}.panel{padding:18px}}
+
+.photo-list.single{grid-template-columns:1fr}
+.pdfcard{display:flex;align-items:center;gap:14px}
+.pdficon{width:48px;height:60px;border-radius:8px;background:var(--lilac);border:1px solid var(--ink);display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600;flex:none}
+.pdfmeta{flex:1;min-width:0;display:flex;flex-direction:column}
+.pdfmeta b{font-weight:540;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pdfcard .row{margin:0}
+.hint.fmt{margin-top:16px}

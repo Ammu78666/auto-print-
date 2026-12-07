@@ -27,3 +27,50 @@ th{color:var(--stone);font-size:12px;font-weight:600}
 .login input{width:100%;margin:12px 0}
 .login button{width:100%;min-height:48px;font-size:16px;border-radius:var(--r-btn)}
 @media(max-width:650px){.cards{grid-template-columns:1fr}.box,.card{padding:18px}.brand{font-size:22px}}
+
+/* ===== professional console additions ===== */
+.topbar{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:20px}
+.top-right{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.agent{display:inline-flex;align-items:center;gap:8px;font-size:14px;background:var(--paper);border:1px solid var(--mist);border-radius:999px;padding:8px 14px}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block}.dot.on{background:#2e8b57;box-shadow:0 0 0 3px rgba(46,139,87,.18)}.dot.off{background:#b3261e}
+.ghost{background:transparent;color:var(--ink);border:1px solid var(--mist)}
+.ghost:hover{border-color:var(--ink);opacity:1}
+.dangerfill{background:#8c1d18}
+.alert{background:#fdecea;border:1px solid #f3b8b3;color:#7a1712;border-radius:var(--r-card);padding:12px 16px;margin-bottom:16px;font-size:14px}
+.kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;margin-bottom:20px}
+.kpi{background:var(--paper);border:1px solid var(--mist);border-radius:var(--r-card);padding:16px 18px}
+.kl{font-size:13px;color:var(--stone)}.kn{font-size:34px;line-height:1.15;font-weight:460;letter-spacing:-.027em;margin:2px 0}.ks{font-size:12px;color:var(--stone)}
+.kpi.accent{background:var(--lilac);border-color:var(--ink)}.kpi.accent .kl,.kpi.accent .ks{color:var(--ink)}
+.kpi.warnk{border-color:#b3261e}.kpi.warnk .kn{color:#b3261e}
+.toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}
+.tab{background:transparent;color:var(--stone);border:0;border-radius:8px;min-height:36px;padding:6px 12px;font-size:14px}
+.tab:hover{background:var(--parchment);opacity:1}.tab.on{background:var(--ink);color:#fff}
+.cnt{margin-left:8px;background:var(--lilac);color:var(--ink);border-radius:999px;padding:1px 8px;font-size:12px}
+.tab.on .cnt{background:#fff}
+#search{min-height:40px;width:220px;max-width:100%;font-size:14px}
+.badge{display:inline-block;border-radius:999px;padding:3px 12px;font-size:12px;font-weight:540;white-space:nowrap}
+.badge.warn{background:#fff3d6;color:#7a5200}.badge.info{background:var(--lilac);color:var(--ink)}.badge.ok{background:#dff3e6;color:#1d5e38}.badge.bad{background:#fdecea;color:#8c1d18}.badge.mute{background:var(--parchment);color:var(--stone);border:1px solid var(--mist)}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:0}
+tr.hot td{background:#fbfaff}
+.errtxt{margin-top:6px;font-size:12px;color:#8c1d18;max-width:260px}
+.empty{text-align:center;color:var(--stone);padding:40px 10px!important}
+.foot{margin-top:8px;font-size:12px;color:var(--stone);text-align:center}
+.err{color:#b3261e;font-size:14px;min-height:20px;margin:4px 0}
+.overlay{position:fixed;inset:0;background:rgba(41,40,39,.55);display:flex;align-items:center;justify-content:center;z-index:50;padding:16px}
+.dialog{background:var(--paper);border-radius:var(--r-card);padding:24px;max-width:420px;width:100%}
+.dialog h3{font-size:22px;font-weight:460;margin-bottom:8px}
+.dlg-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}
+#toasts{position:fixed;right:16px;bottom:16px;display:flex;flex-direction:column;gap:8px;z-index:60}
+.toast{background:var(--ink);color:#fff;border-radius:var(--r-sm);padding:12px 16px;font-size:14px;max-width:320px}
+.toast.bad{background:#8c1d18}.toast.warn{background:var(--wine)}
+@media(max-width:1000px){.kpis{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:760px){
+  .kpis{grid-template-columns:1fr 1fr}.kn{font-size:28px}
+  table,thead,tbody,tr,td{display:block;min-width:0}thead{display:none}
+  tr{border:1px solid var(--mist);border-radius:12px;padding:10px 12px;margin-bottom:10px}
+  td{border:0;padding:5px 0;display:flex;justify-content:space-between;gap:12px;text-align:right}
+  td[data-l]:before{content:attr(data-l);color:var(--stone);font-size:12px;text-align:left}
+  td[data-l=""]:before{content:none}td .actions{justify-content:flex-end}
+  #search{width:100%}
+}
