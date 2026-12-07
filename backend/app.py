@@ -2,20 +2,20 @@ import io, os, secrets, threading, time, logging, hmac
 from functools import wraps
 from urllib.parse import urlencode
 from datetime import datetime
-from flask import Flask, request, jsonify, render_template, session, redirect, send_file, abort
+from flask import Flask, request, jsonify, session, send_file, abort, send_from_directory
 import fitz
-from printer import print_pdf_from_memory
 import qrcode
 from PIL import Image
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
+FRONTEND = os.path.join(os.path.dirname(ROOT), "frontend")
 try:
     from dotenv import load_dotenv
     load_dotenv(os.path.join(ROOT, ".env"))
 except Exception:
     pass
 def env(name, default): return os.environ.get(name, default)
-app = Flask(__name__)
+app = Flask(__name__, static_folder=None)
 app.secret_key = env("APP_SECRET", "")
 if len(app.secret_key) < 32:
     app.secret_key = secrets.token_hex(32)
@@ -29,22 +29,17 @@ UPI_ID=env("UPI_ID","9346808926-7@ybl")
 SHOP_NAME=env("SHOP_NAME","My Print Shop")
 ADMIN_PIN=env("ADMIN_PIN","")
 PRICE_PER_PAGE=float(env("PRICE_PER_PAGE","2"))
-PRINTER_NAME=env("PRINTER_NAME","HP LaserJet Pro MFP 4101 4102 4103 4104 PCL-6 (V4) (Network)")
-PRINTER_IP=env("PRINTER_IP","192.168.29.19")
-# PRINT_MODE=local : print directly through Windows on this machine
-# PRINT_MODE=agent : (Render) queue jobs; the shop PC's agent.py fetches and prints them
-PRINT_MODE=env("PRINT_MODE","local")
 AGENT_TOKEN=env("AGENT_TOKEN","")
 MAX_PAGES=int(env("MAX_PAGES","100"))
 JOB_TTL=int(env("JOB_TTL_SECONDS","3600"))
-jobs={}; lock=threading.RLock(); attempts={}
+jobs={}; lock=threading.RLock(); attempts={}; last_agent_poll=[0.0]
 logging.getLogger("werkzeug").setLevel(logging.ERROR)
 
 def csrf_token():
     if "_csrf" not in session: session["_csrf"]=secrets.token_urlsafe(32)
     return session["_csrf"]
-@app.context_processor
-def inject_csrf(): return {"csrf":csrf_token}
+@app.get("/api/csrf")
+def api_csrf(): return jsonify(csrf=csrf_token())
 @app.before_request
 def protect():
     if request.method=="POST" and not request.path.startswith("/agent/"):
@@ -74,12 +69,18 @@ def rate_limit(key, limit=8, window=60):
 def admin_required(fn):
     @wraps(fn)
     def wrapped(*a,**kw):
-        if not session.get("admin"): return redirect("/admin")
+        if not session.get("admin"): return jsonify(error="Not signed in"),401
         return fn(*a,**kw)
     return wrapped
 
 @app.get("/")
-def home(): return render_template("customer.html", shop=SHOP_NAME, upi=UPI_ID)
+def home(): return send_from_directory(FRONTEND,"index.html")
+@app.get("/admin")
+def admin_page(): return send_from_directory(FRONTEND,"admin.html")
+@app.get("/css/<path:p>")
+def css(p): return send_from_directory(os.path.join(FRONTEND,"css"),p)
+@app.get("/js/<path:p>")
+def js(p): return send_from_directory(os.path.join(FRONTEND,"js"),p)
 @app.post("/api/orders")
 def create_order():
     if not rate_limit("upload:"+request.remote_addr,5): return jsonify(error="Too many uploads. Please wait a minute."),429
@@ -143,56 +144,47 @@ def qr(oid):
     uri="upi://pay?"+urlencode({"pa":UPI_ID,"pn":SHOP_NAME,"am":f'{j["amount"]:.2f}',"cu":"INR","tn":f"PRINT_{oid}"})
     im=qrcode.make(uri); b=io.BytesIO(); im.save(b,format="PNG"); b.seek(0)
     return send_file(b,mimetype="image/png",max_age=0)
-@app.get("/admin")
-def admin():
-    with lock: rows=[{k:v for k,v in j.items() if k!="data" and k!="created"}|{"age":int(time.time()-j["created"])} for j in jobs.values()]
+@app.get("/api/admin/orders")
+def admin_orders():
+    if not session.get("admin"): return jsonify(error="Not signed in"),401
+    with lock: rows=[{k:v for k,v in j.items() if k not in ("data","created","claimed")}|{"age":int(time.time()-j["created"])} for j in jobs.values()]
     rows.sort(key=lambda x:x["id"],reverse=True)
-    return render_template("admin.html",logged=bool(session.get("admin")),jobs=rows,total=len(rows),
-      pending=sum(x["status"]=="PAYMENT_PENDING" for x in rows),printed=0,
-      revenue=sum(x["amount"] for x in rows),printer=PRINTER_NAME)
-@app.post("/admin/login")
+    return jsonify(jobs=rows,total=len(rows),pending=sum(x["status"]=="PAYMENT_PENDING" for x in rows),
+      revenue=sum(x["amount"] for x in rows),agent_online=time.time()-last_agent_poll[0]<20)
+@app.post("/api/admin/login")
 def login():
-    if not rate_limit("login:"+request.remote_addr,8): return "Too many login attempts. Wait and retry.",429
-    pin=request.form.get("pin","")
-    if not ADMIN_PIN or ADMIN_PIN=="CHANGE-THIS-PIN-NOW": return "Admin PIN is not configured. Run setup.cmd and set a private PIN.",503
-    if hmac.compare_digest(pin,ADMIN_PIN):
-        session.clear(); session["admin"]=True; session.permanent=True
-    else: time.sleep(.6)
-    return redirect("/admin")
-@app.post("/admin/logout")
-@admin_required
-def logout(): session.clear(); return redirect("/admin")
-@app.post("/admin/approve/<oid>")
+    if not rate_limit("login:"+request.remote_addr,8): return jsonify(error="Too many login attempts. Wait and retry."),429
+    pin=(request.get_json(silent=True) or {}).get("pin","")
+    if not ADMIN_PIN: return jsonify(error="Admin PIN is not configured on the server."),503
+    if hmac.compare_digest(pin.encode(),ADMIN_PIN.encode()):
+        csrf=session.get("_csrf"); session.clear(); session["_csrf"]=csrf or secrets.token_urlsafe(32); session["admin"]=True; session.permanent=True
+        return jsonify(ok=True)
+    time.sleep(.6); return jsonify(error="Wrong PIN."),401
+@app.post("/api/admin/logout")
+def logout(): session.pop("admin",None); return jsonify(ok=True)
+@app.post("/api/admin/orders/<oid>/approve")
 @admin_required
 def approve(oid):
     with lock:
         j=jobs.get(oid)
-        if not j or j["status"]!="PAYMENT_PENDING": return redirect("/admin")
-        j["payment"]="VERIFIED_BY_OWNER"; j["status"]="QUEUED" if PRINT_MODE=="agent" else "APPROVED"
-    return redirect("/admin")
-@app.post("/admin/reject/<oid>")
+        if not j or j["status"]!="PAYMENT_PENDING": return jsonify(error="Order not awaiting payment."),400
+        j["payment"]="VERIFIED_BY_OWNER"; j["status"]="QUEUED"   # paid -> print agent picks it up
+    return jsonify(ok=True)
+@app.post("/api/admin/orders/<oid>/reject")
 @admin_required
 def reject(oid):
     with lock: jobs.pop(oid,None)
-    return redirect("/admin")
-@app.post("/admin/print/<oid>")
+    return jsonify(ok=True)
+@app.post("/api/admin/orders/<oid>/print")
 @admin_required
 def print_order(oid):
+    """Re-queue after a failed print."""
     with lock:
         j=jobs.get(oid)
-        if not j or j["status"] not in ("APPROVED","PRINT_ERROR"): return redirect("/admin")
-        if j["payment"]!="VERIFIED_BY_OWNER": return "Payment must be verified by the owner first.",403
-        if PRINT_MODE=="agent":
-            j["status"]="QUEUED"; j.pop("last_error",None); return redirect("/admin")
-        j["status"]="PRINTING"; raw=j["data"]; copies=j["copies"]
-    try: print_pdf_from_memory(raw,copies)
-    except Exception as e:
-        with lock:
-            if oid in jobs: jobs[oid]["status"]="PRINT_ERROR"; jobs[oid]["last_error"]=str(e)[:300]
-        return ("Printing failed. The job is retained temporarily for retry. Check Windows printer queue and connection.",500)
-    with lock: jobs.pop(oid,None)
-    return redirect("/admin")
-
+        if not j or j["status"] not in ("APPROVED","PRINT_ERROR"): return jsonify(error="Cannot print this order."),400
+        if j["payment"]!="VERIFIED_BY_OWNER": return jsonify(error="Payment must be verified first."),403
+        j["status"]="QUEUED"; j.pop("last_error",None)
+    return jsonify(ok=True)
 def agent_required(fn):
     @wraps(fn)
     def wrapped(*a,**kw):
@@ -204,7 +196,7 @@ def agent_required(fn):
 @agent_required
 def agent_next():
     """Shop PC polls here. Returns one paid job and marks it PRINTING (claimed)."""
-    now=time.time()
+    now=time.time(); last_agent_poll[0]=now
     with lock:
         for j in sorted(jobs.values(),key=lambda x:x["created"]):
             stale=j["status"]=="PRINTING" and now-j.get("claimed",0)>180
@@ -229,7 +221,7 @@ def agent_done(oid):
         else: j["status"]="PRINT_ERROR"; j["last_error"]=str(body.get("error",""))[:300]
     return jsonify(ok=True)
 @app.get("/health")
-def health(): return jsonify(status="ok",mode=PRINT_MODE,windows=os.name=="nt")
+def health(): return jsonify(status="ok")
 @app.errorhandler(413)
 def too_large(e): return jsonify(error=f"Upload exceeds {app.config['MAX_CONTENT_LENGTH']//(1024*1024)} MB."),413
 def cleanup_worker():

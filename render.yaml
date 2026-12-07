@@ -3,15 +3,14 @@ services:
     name: auto-print
     runtime: python
     plan: free
-    buildCommand: pip install -r requirements.txt
-    # ONE worker: jobs are held in memory, so multiple workers would not see each other's orders.
-    startCommand: gunicorn app:app --workers 1 --threads 8 --timeout 120 --bind 0.0.0.0:$PORT
+    # Backend (Flask API) also serves the static ./frontend files, so one service = whole site.
+    buildCommand: pip install -r backend/requirements.txt
+    # ONE worker: jobs are held in memory, so multiple workers would not share orders.
+    startCommand: gunicorn --chdir backend app:app --workers 1 --threads 8 --timeout 120 --bind 0.0.0.0:$PORT
     healthCheckPath: /health
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.8
-      - key: PRINT_MODE
-        value: agent
       - key: COOKIE_SECURE
         value: "1"
       - key: APP_SECRET
