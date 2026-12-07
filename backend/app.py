@@ -1,4 +1,4 @@
-import io, os, secrets, threading, time, logging, hmac
+import io, os, json, secrets, threading, time, logging, hmac
 from functools import wraps
 from urllib.parse import urlencode
 from datetime import datetime
@@ -16,6 +16,8 @@ except Exception:
     pass
 def env(name, default): return os.environ.get(name, default)
 app = Flask(__name__, static_folder=None)
+from werkzeug.middleware.proxy_fix import ProxyFix
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)   # real client IP behind Render's proxy (rate limits)
 app.secret_key = env("APP_SECRET", "")
 if len(app.secret_key) < 32:
     app.secret_key = secrets.token_hex(32)
@@ -31,15 +33,32 @@ ADMIN_PIN=env("ADMIN_PIN","")
 PRICE_PER_PAGE=float(env("PRICE_PER_PAGE","2"))
 AGENT_TOKEN=env("AGENT_TOKEN","")
 MAX_PAGES=int(env("MAX_PAGES","100"))
-JOB_TTL=int(env("JOB_TTL_SECONDS","3600"))
+JOB_TTL=int(env("JOB_TTL_SECONDS","3600"))              # unpaid orders
+PAID_JOB_TTL=int(env("PAID_JOB_TTL_SECONDS","86400"))   # paid orders wait longer for the print agent
+HISTORY_FILE=env("HISTORY_FILE",os.path.join(ROOT,"data","history.json"))
+def expired(j,now): return now-j["created"]>(PAID_JOB_TTL if j["payment"]=="VERIFIED_BY_OWNER" else JOB_TTL)
 jobs={}; lock=threading.RLock(); attempts={}; last_agent_poll=[0.0]
-history=[]   # recent finished orders (metadata only, never document data)
+history=[]   # finished orders (metadata only, never document data)
 TZ_MIN=int(env("TZ_OFFSET_MINUTES","330"))   # shop timezone (default IST)
 def local_day(ts): return int((ts+TZ_MIN*60)//86400)
-def log_history(j,result):
+def _load_history():
+    try:
+        with open(HISTORY_FILE,encoding="utf-8") as f: history.extend(json.load(f)[:500])
+    except Exception: pass
+def _save_history():
+    try:
+        os.makedirs(os.path.dirname(HISTORY_FILE),exist_ok=True)
+        tmp=HISTORY_FILE+".tmp"
+        with open(tmp,"w",encoding="utf-8") as f: json.dump(history[:500],f)
+        os.replace(tmp,HISTORY_FILE)
+    except Exception: pass   # read-only disk: history stays in memory
+_load_history()
+def log_history(j,result,note=""):
     with lock:
-        history.insert(0,{"id":j["id"],"pages":j["pages"],"copies":j["copies"],"amount":j["amount"],"file_type":j["file_type"],"result":result,"at":time.time()})
-        del history[200:]
+        history.insert(0,{"id":j["id"],"pages":j["pages"],"copies":j["copies"],"amount":j["amount"],"file_type":j["file_type"],
+            "sides":j.get("sides","one"),"color":j.get("color","color"),"result":result,"note":note,"at":time.time()})
+        del history[500:]
+        _save_history()
 logging.getLogger("werkzeug").setLevel(logging.ERROR)
 
 def csrf_token():
@@ -57,7 +76,7 @@ def protect():
     now=time.time()
     with lock:
         for oid,j in list(jobs.items()):
-            if now-j["created"] > JOB_TTL: jobs.pop(oid,None)
+            if expired(j,now): jobs.pop(oid,None)
 @app.after_request
 def headers(r):
     r.headers["Cache-Control"]="no-store, no-cache, must-revalidate, max-age=0"
@@ -88,6 +107,8 @@ def admin_page(): return send_from_directory(FRONTEND,"admin.html")
 def css(p): return send_from_directory(os.path.join(FRONTEND,"css"),p)
 @app.get("/js/<path:p>")
 def js(p): return send_from_directory(os.path.join(FRONTEND,"js"),p)
+@app.get("/api/config")
+def api_config(): return jsonify(price=PRICE_PER_PAGE,shop=SHOP_NAME,max_pages=MAX_PAGES)
 @app.post("/api/orders")
 def create_order():
     if not rate_limit("upload:"+request.remote_addr,5): return jsonify(error="Too many uploads. Please wait a minute."),429
@@ -112,7 +133,8 @@ def create_order():
                 target=np.rect; scale=min(target.width/rect.width,target.height/rect.height)
                 w,h=rect.width*scale,rect.height*scale
                 dest=fitz.Rect((target.width-w)/2,(target.height-h)/2,(target.width+w)/2,(target.height+h)/2)
-                np.show_pdf_page(dest,doc,page.number,keep_proportion=True)
+                try: np.show_pdf_page(dest,doc,page.number,keep_proportion=True)
+                except ValueError: pass   # blank source page: keep it as a blank A4 sheet instead of rejecting the file
             doc.close(); raw=out.tobytes(garbage=4,deflate=True); out.close()
             check=fitz.open(stream=raw,filetype="pdf"); pages=len(check); check.close(); file_type="PDF"
         else:
@@ -138,12 +160,25 @@ def create_order():
         if len(raw)>60*1024*1024: raise ValueError("Processed document is too large.")
     except Exception as e:
         return jsonify(error=str(e) if isinstance(e,ValueError) else "Invalid, damaged, encrypted or unsupported document."),400
+    sides=request.form.get("sides","one"); color=request.form.get("color","color")
+    if sides not in ("one","two") or color not in ("color","bw"): return jsonify(error="Invalid print options."),400
     try: copies=int(request.form.get("copies","1"))
     except ValueError: copies=0
     if not 1<=copies<=10: return jsonify(error="Copies must be between 1 and 10."),400
     oid=secrets.token_hex(4).upper(); amount=round(pages*copies*PRICE_PER_PAGE,2)
-    with lock: jobs[oid]={"id":oid,"data":raw,"pages":pages,"copies":copies,"amount":amount,"status":"PAYMENT_PENDING","payment":"UNVERIFIED","created":time.time(),"file_type":file_type,"settings":request.form.get("settings","A4, fit")}
-    return jsonify(order_id=oid,pages=pages,copies=copies,amount=amount,upi_id=UPI_ID)
+    with lock: jobs[oid]={"id":oid,"data":raw,"pages":pages,"copies":copies,"amount":amount,"status":"PAYMENT_PENDING","payment":"UNVERIFIED","created":time.time(),"file_type":file_type,"sides":sides,"color":color,
+      "settings":"A4 %s · %s · %s"%(request.form.get("orientation","auto") if request.form.get("orientation") in ("portrait","landscape") else "auto","two-sided" if sides=="two" else "one-sided","black & white" if color=="bw" else "colour")}
+    return jsonify(order_id=oid,pages=pages,copies=copies,amount=amount,upi_id=UPI_ID,sides=sides,color=color)
+@app.get("/api/orders/<oid>/status")
+def order_status(oid):
+    """Public, minimal: lets the customer see progress. Reveals only a status word."""
+    if not rate_limit("status:"+request.remote_addr,120): return jsonify(error="Slow down."),429
+    with lock:
+        j=jobs.get(oid)
+        if j: return jsonify(status={"PAYMENT_PENDING":"WAITING_PAYMENT","QUEUED":"QUEUED","APPROVED":"QUEUED","PRINTING":"PRINTING","PRINT_ERROR":"QUEUED"}.get(j["status"],"QUEUED"))
+        h=next((x for x in history if x["id"]==oid),None)
+    if h: return jsonify(status="PRINTED" if h["result"]=="PRINTED" else "REJECTED")
+    return jsonify(status="EXPIRED")
 @app.get("/api/orders/<oid>/qr")
 def qr(oid):
     with lock: j=jobs.get(oid)
@@ -164,7 +199,7 @@ def admin_orders():
     return jsonify(jobs=rows,total=len(rows),pending=sum(x["status"]=="PAYMENT_PENDING" for x in rows),
       revenue=sum(x["amount"] for x in rows),agent_online=time.time()-last_agent_poll[0]<20,
       queued=sum(x["status"]=="QUEUED" for x in rows),printing=sum(x["status"]=="PRINTING" for x in rows),errors=sum(x["status"]=="PRINT_ERROR" for x in rows),
-      today=_today_stats(),history=history[:100],server_time=time.time())
+      today=_today_stats(),history=history[:500],server_time=time.time())
 @app.post("/api/admin/login")
 def login():
     if not rate_limit("login:"+request.remote_addr,8): return jsonify(error="Too many login attempts. Wait and retry."),429
@@ -205,7 +240,7 @@ def agent_required(fn):
     @wraps(fn)
     def wrapped(*a,**kw):
         auth=request.headers.get("Authorization","")
-        if not AGENT_TOKEN or not hmac.compare_digest(auth,"Bearer "+AGENT_TOKEN): abort(401)
+        if not AGENT_TOKEN or not hmac.compare_digest(auth.encode(),("Bearer "+AGENT_TOKEN).encode()): abort(401)
         return fn(*a,**kw)
     return wrapped
 @app.get("/agent/next")
@@ -218,7 +253,7 @@ def agent_next():
             stale=j["status"]=="PRINTING" and now-j.get("claimed",0)>180
             if (j["status"]=="QUEUED" or stale) and j["payment"]=="VERIFIED_BY_OWNER":
                 j["status"]="PRINTING"; j["claimed"]=now
-                return jsonify(id=j["id"],copies=j["copies"],pages=j["pages"])
+                return jsonify(id=j["id"],copies=j["copies"],pages=j["pages"],sides=j.get("sides","one"),color=j.get("color","color"))
     return jsonify(id=None)
 @app.get("/agent/job/<oid>/pdf")
 @agent_required
@@ -233,7 +268,7 @@ def agent_done(oid):
     with lock:
         j=jobs.get(oid)
         if not j: return jsonify(ok=True)
-        if body.get("ok"): log_history(jobs.pop(oid),"PRINTED")
+        if body.get("ok"): log_history(jobs.pop(oid),"PRINTED",str(body.get("note",""))[:200])
         else: j["status"]="PRINT_ERROR"; j["last_error"]=str(body.get("error",""))[:300]
     return jsonify(ok=True)
 @app.get("/health")
@@ -246,7 +281,7 @@ def cleanup_worker():
         now=time.time()
         with lock:
             for oid,j in list(jobs.items()):
-                if now-j["created"] > JOB_TTL:
+                if expired(j,now):
                     jobs.pop(oid,None)
 
 threading.Thread(target=cleanup_worker,daemon=True,name="ram-job-expiry").start()

@@ -74,3 +74,8 @@ tr.hot td{background:#fbfaff}
   td[data-l=""]:before{content:none}td .actions{justify-content:flex-end}
   #search{width:100%}
 }
+
+.histbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;justify-content:space-between;margin:14px 0 4px;padding:12px 14px;background:var(--parchment);border-radius:12px}
+.chips{display:flex;gap:6px}.chip{min-height:32px;padding:4px 14px;border-radius:999px;background:transparent;color:var(--ink);border:1px solid var(--mist);font-size:13px}
+.chip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.sum{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--stone)}.sum b{color:var(--ink);font-size:16px;font-weight:600}

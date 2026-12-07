@@ -36,8 +36,8 @@ class DocumentPipelineTests(unittest.TestCase):
 
     def test_pdf_page_count_and_orientation_preserved(self):
         src=fitz.open()
-        src.new_page(width=A4P[0],height=A4P[1])
-        src.new_page(width=A4L[0],height=A4L[1])
+        src.new_page(width=A4P[0],height=A4P[1]).insert_text((50,50),"portrait")
+        src.new_page(width=A4L[0],height=A4L[1]).insert_text((50,50),"landscape")
         raw=src.tobytes(); src.close()
         d=fitz.open(stream=raw,filetype="pdf")
         out=fitz.open()

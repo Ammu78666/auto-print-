@@ -1,11 +1,13 @@
 // AMANATH admin console — static page driven by the backend JSON API.
 const app = document.getElementById('app');
-let csrf = '', data = null, tab = 'all', q = '', lastPending = null, timer = null;
+let csrf = '', data = null, tab = 'all', q = '', hf = 'all', lastPending = null, timer = null;
 const store = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 let sound = store.get('sound', '1') === '1';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const inr = n => '₹' + Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const ago = s => s < 60 ? s + 's ago' : s < 3600 ? Math.floor(s / 60) + 'm ago' : Math.floor(s / 3600) + 'h ago';
+const stamp = t => new Date(t * 1000).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+const opts = h => `${h.sides === 'two' ? 'Both sides' : 'One side'} · ${h.color === 'bw' ? 'B&W' : 'Colour'}`;
 const clock = t => new Date(t * 1000).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
 const STATUS = {
   PAYMENT_PENDING: ['Awaiting payment', 'warn'], QUEUED: ['In print queue', 'info'], PRINTING: ['Printing…', 'info'],
@@ -77,9 +79,15 @@ function orderRow(j) {
 function dashView() {
   const d = data, t = d.today;
   const rows = d.jobs.filter(matches).map(orderRow).join('') || `<tr><td colspan="6" class="empty">${d.jobs.length ? 'No orders match this filter.' : 'No active orders right now. New orders appear here automatically.'}</td></tr>`;
-  const tabs = [['all', 'All', d.total], ['pending', 'Awaiting payment', d.pending], ['queue', 'Print queue', d.queued + d.printing], ['errors', 'Failed', d.errors], ['history', 'History', d.history.length]];
-  const hist = d.history.map(h => `<tr><td data-l="Order"><b class="mono">#${esc(h.id)}</b></td><td data-l="Pages">${h.pages} × ${h.copies}</td><td data-l="Amount">${inr(h.amount)}</td><td data-l="Result">${badge(h.result)}</td><td data-l="Time" class="muted">${clock(h.at)}</td></tr>`).join('')
-    || '<tr><td colspan="5" class="empty">Finished orders will be listed here.</td></tr>';
+  const tabs = [['all', 'All', d.total], ['pending', 'Awaiting payment', d.pending], ['queue', 'Print queue', d.queued + d.printing], ['errors', 'Failed', d.errors], ['history', 'Print history', d.history.length]];
+  const hl = d.history.filter(h => (hf === 'all' || h.result === hf) && (!q || h.id.toLowerCase().includes(q.toLowerCase())));
+  const hp = hl.filter(h => h.result === 'PRINTED');
+  const hsum = { n: hp.length, pages: hp.reduce((s, h) => s + h.pages * h.copies, 0), money: hp.reduce((s, h) => s + h.amount, 0), rej: hl.filter(h => h.result === 'REJECTED').length };
+  const hist = hl.map(h => `<tr><td data-l="Time" class="muted">${stamp(h.at)}</td><td data-l="Order"><b class="mono">#${esc(h.id)}</b><br><span class="muted">${esc(h.file_type)}</span></td><td data-l="Pages">${h.pages} × ${h.copies}</td><td data-l="Amount">${inr(h.amount)}</td><td data-l="Options" class="muted">${opts(h)}</td><td data-l="Result">${badge(h.result)}${h.note ? `<div class="errtxt">${esc(h.note)}</div>` : ''}</td></tr>`).join('')
+    || '<tr><td colspan="6" class="empty">No finished orders match. Printed and rejected orders are listed here.</td></tr>';
+  const histBar = tab === 'history' ? `<div class="histbar"><div class="chips">${[['all', 'All'], ['PRINTED', 'Printed'], ['REJECTED', 'Rejected']].map(([k, n]) => `<button class="chip ${hf === k ? 'on' : ''}" data-hf="${k}">${n}</button>`).join('')}</div>
+    <div class="sum"><span><b>${hsum.n}</b> printed</span><span><b>${hsum.pages}</b> pages</span><span><b>${inr(hsum.money)}</b> earned</span><span><b>${hsum.rej}</b> rejected</span></div>
+    <button class="ghost" id="csv">⬇ Export CSV</button></div>` : '';
   const agent = d.agent_online
     ? '<span class="dot on"></span>Print agent online'
     : '<span class="dot off"></span>Print agent offline';
@@ -100,8 +108,8 @@ function dashView() {
   <div class="box">
     <div class="toolbar"><div class="tabs" role="tablist">${tabs.map(([k, n, c]) => `<button role="tab" class="tab ${tab === k ? 'on' : ''}" data-t="${k}">${n}${c ? `<span class="cnt">${c}</span>` : ''}</button>`).join('')}</div>
       <input id="search" type="search" placeholder="Search order ID" value="${esc(q)}"></div>
-    <div class="tablewrap"><table class="${tab === 'history' ? 'hist' : ''}"><thead>${tab === 'history'
-      ? '<tr><th>Order</th><th>Pages × copies</th><th>Amount</th><th>Result</th><th>Time</th></tr>'
+    ${histBar}<div class="tablewrap"><table class="${tab === 'history' ? 'hist' : ''}"><thead>${tab === 'history'
+      ? '<tr><th>Time</th><th>Order</th><th>Pages × copies</th><th>Amount</th><th>Options</th><th>Result</th></tr>'
       : '<tr><th>Order</th><th>Pages × copies</th><th>Amount</th><th>Status</th><th>Settings</th><th></th></tr>'}</thead>
       <tbody>${tab === 'history' ? hist : rows}</tbody></table></div>
   </div>
@@ -113,6 +121,15 @@ function bind() {
   document.getElementById('lo').onclick = async () => { await api('/api/admin/logout', { method: 'POST' }); data = null; lastPending = null; loginView(); };
   document.getElementById('snd').onclick = () => { sound = !sound; store.set('sound', sound ? '1' : '0'); if (sound) beep(); dashView(); };
   app.querySelectorAll('.tab').forEach(b => b.onclick = () => { tab = b.dataset.t; dashView(); });
+  app.querySelectorAll('.chip').forEach(b => b.onclick = () => { hf = b.dataset.hf; dashView(); });
+  const csv = document.getElementById('csv');
+  if (csv) csv.onclick = () => {
+    const rows = [['Time', 'Order', 'Type', 'Pages', 'Copies', 'Amount', 'Sides', 'Colour', 'Result', 'Note']].concat(data.history.filter(h => hf === 'all' || h.result === hf).map(h =>
+      [new Date(h.at * 1000).toISOString(), h.id, h.file_type, h.pages, h.copies, h.amount.toFixed(2), h.sides === 'two' ? 'two-sided' : 'one-sided', h.color === 'bw' ? 'b&w' : 'colour', h.result, h.note || '']));
+    const text = rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + text], { type: 'text/csv' }));
+    a.download = 'print-history-' + new Date().toISOString().slice(0, 10) + '.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
   const s = document.getElementById('search');
   s.oninput = () => { q = s.value; const pos = s.selectionStart; dashView(); const n = document.getElementById('search'); n.focus(); n.setSelectionRange(pos, pos); };
   app.querySelectorAll('button[data-a]').forEach(b => b.onclick = () => act(b.dataset.a, b.dataset.id));

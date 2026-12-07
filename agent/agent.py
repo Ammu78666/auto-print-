@@ -45,11 +45,12 @@ while True:
         job = json.loads(call("/agent/next"))
         if job.get("id"):
             oid = job["id"]
-            print("Printing order", oid, "copies", job["copies"])
+            print("Printing order", oid, "copies", job["copies"], job.get("sides", "one") + "-sided", job.get("color", "color"))
             try:
                 pdf = call("/agent/job/%s/pdf" % oid)
-                print_pdf_from_memory(pdf, job["copies"])
-                call("/agent/job/%s/done" % oid, {"ok": True})
+                note = print_pdf_from_memory(pdf, job["copies"], job.get("sides", "one"), job.get("color", "color"))
+                call("/agent/job/%s/done" % oid, {"ok": True, "note": note})
+                if note: print("NOTE:", note)
                 print("Done", oid)
             except Exception as e:
                 print("FAILED", oid, e)

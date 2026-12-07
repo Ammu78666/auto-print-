@@ -35,6 +35,17 @@ Render > New > Blueprint > select this repo. Set `ADMIN_PIN`. Copy the generated
 `pip install -r backend/requirements.txt && cd backend && python -m gunicorn app:app` (or `flask --app app run -p 8787`),
 then `SERVER_URL=http://127.0.0.1:8787` for the agent.
 
+## Customer features
+Upload document (PDF / PNG / JPG / JPEG) or take a photo · crop tool (A4, A4 wide, square, 4:3, 3:4, rotate, zoom, reset) ·
+one-side / both-sides · colour / black & white · live price estimate · live order status after paying.
+
+## Admin features
+Live dashboard, print-agent status, filters + search, new-order alerts, one-click approve & print, failed-print retry,
+print history with filters, totals and CSV export (`HISTORY_FILE` env keeps history across restarts when the disk persists).
+
 ## Notes
+- Both-sides printing asks the Windows driver for long-edge duplex. If a driver refuses (some HP V4 drivers do),
+  the job is printed one-sided and the history shows a note. Run `agent/tests` for the printing logic tests.
+- Paid orders wait up to 24 h (`PAID_JOB_TTL_SECONDS`) for the agent; unpaid orders expire after 1 h.
 - Orders live in server memory only; a restart/sleep clears them. Single worker is required.
 - Not hardened for heavy public use; review before taking real customers.
