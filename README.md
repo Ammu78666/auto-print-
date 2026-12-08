@@ -40,8 +40,9 @@ Upload document (PDF / PNG / JPG / JPEG) or take a photo · crop tool (A4, A4 wi
 one-side / both-sides · colour / black & white · live price estimate · live order status after paying.
 
 ## Payment
-On a phone the customer taps **Pay with PhonePe** (or any UPI app): the app opens with the amount pre-filled and only the UPI PIN is needed.
-On desktop a QR code is shown. After paying, the customer taps **I've paid**, which highlights the order in the admin panel.
+PhonePe/GPay **decline payments started from a website link** ("declined for security reasons") when the receiver is a shop/merchant
+UPI ID, so app deep links are OFF by default (`ENABLE_UPI_LINKS=1` turns them on). On a phone the customer taps **Save QR**, scans it
+from the gallery inside their UPI app (amount pre-filled) or uses **Copy UPI ID / Copy amount**. On desktop a QR code is shown. After paying, the customer taps **I've paid**, which highlights the order in the admin panel.
 The owner still confirms the credit in the UPI app and approves — a personal UPI ID cannot be auto-verified
 (that needs a payment-gateway account such as PhonePe PG / Razorpay / Cashfree with a webhook).
 
