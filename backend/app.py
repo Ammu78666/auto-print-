@@ -1,6 +1,6 @@
 import io, os, json, secrets, threading, time, logging, hmac
 from functools import wraps
-from urllib.parse import urlencode
+from urllib.parse import urlencode, quote
 from datetime import datetime
 from flask import Flask, request, jsonify, session, send_file, abort, send_from_directory
 import fitz
@@ -16,6 +16,11 @@ except Exception:
     pass
 def env(name, default): return os.environ.get(name, default)
 app = Flask(__name__, static_folder=None)
+try:   # gzip HTML/CSS/JS/JSON: much smaller downloads on mobile data
+    from flask_compress import Compress
+    app.config["COMPRESS_MIMETYPES"]=["text/html","text/css","application/javascript","text/javascript","application/json","image/svg+xml"]
+    Compress(app)
+except ImportError: pass
 from werkzeug.middleware.proxy_fix import ProxyFix
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)   # real client IP behind Render's proxy (rate limits)
 app.secret_key = env("APP_SECRET", "")
@@ -37,7 +42,7 @@ JOB_TTL=int(env("JOB_TTL_SECONDS","3600"))              # unpaid orders
 PAID_JOB_TTL=int(env("PAID_JOB_TTL_SECONDS","86400"))   # paid orders wait longer for the print agent
 HISTORY_FILE=env("HISTORY_FILE",os.path.join(ROOT,"data","history.json"))
 def expired(j,now): return now-j["created"]>(PAID_JOB_TTL if j["payment"]=="VERIFIED_BY_OWNER" else JOB_TTL)
-jobs={}; lock=threading.RLock(); attempts={}; last_agent_poll=[0.0]
+jobs={}; lock=threading.RLock(); queue_cv=threading.Condition(lock); attempts={}; last_agent_poll=[0.0]
 history=[]   # finished orders (metadata only, never document data)
 TZ_MIN=int(env("TZ_OFFSET_MINUTES","330"))   # shop timezone (default IST)
 def local_day(ts): return int((ts+TZ_MIN*60)//86400)
@@ -79,8 +84,11 @@ def protect():
             if expired(j,now): jobs.pop(oid,None)
 @app.after_request
 def headers(r):
-    r.headers["Cache-Control"]="no-store, no-cache, must-revalidate, max-age=0"
-    r.headers["Pragma"]="no-cache"
+    if request.path.startswith(("/css/","/js/")) and r.status_code in (200,304):
+        r.headers["Cache-Control"]="no-cache"            # revalidate via ETag -> instant 304 when unchanged
+    else:
+        r.headers["Cache-Control"]="no-store, no-cache, must-revalidate, max-age=0"
+        r.headers["Pragma"]="no-cache"
     r.headers["X-Content-Type-Options"]="nosniff"
     r.headers["Referrer-Policy"]="no-referrer"
     r.headers["X-Frame-Options"]="DENY"
@@ -107,6 +115,10 @@ def admin_page(): return send_from_directory(FRONTEND,"admin.html")
 def css(p): return send_from_directory(os.path.join(FRONTEND,"css"),p)
 @app.get("/js/<path:p>")
 def js(p): return send_from_directory(os.path.join(FRONTEND,"js"),p)
+def pay_links(j):
+    """UPI deep links with the amount pre-filled: the customer only has to enter their UPI PIN."""
+    q=urlencode({"pa":UPI_ID,"pn":SHOP_NAME,"am":f'{j["amount"]:.2f}',"cu":"INR","tn":f'PRINT_{j["id"]}'},quote_via=quote)
+    return {"upi":"upi://pay?"+q,"phonepe":"phonepe://pay?"+q,"gpay":"tez://upi/pay?"+q,"paytm":"paytmmp://pay?"+q}
 @app.get("/api/config")
 def api_config(): return jsonify(price=PRICE_PER_PAGE,shop=SHOP_NAME,max_pages=MAX_PAGES)
 @app.post("/api/orders")
@@ -135,7 +147,7 @@ def create_order():
                 dest=fitz.Rect((target.width-w)/2,(target.height-h)/2,(target.width+w)/2,(target.height+h)/2)
                 try: np.show_pdf_page(dest,doc,page.number,keep_proportion=True)
                 except ValueError: pass   # blank source page: keep it as a blank A4 sheet instead of rejecting the file
-            doc.close(); raw=out.tobytes(garbage=4,deflate=True); out.close()
+            doc.close(); raw=out.tobytes(garbage=1,deflate=True); out.close()
             check=fitz.open(stream=raw,filetype="pdf"); pages=len(check); check.close(); file_type="PDF"
         else:
             if len(uploads)>MAX_PAGES: raise ValueError("Too many photos. The page limit is %d."%MAX_PAGES)
@@ -156,7 +168,7 @@ def create_order():
                 landscape=(requested_orientation=="landscape") if requested_orientation in ("portrait","landscape") else im.width>im.height
                 page=out.new_page(width=841.8898 if landscape else 595.2756,height=595.2756 if landscape else 841.8898)
                 page.insert_image(page.rect,stream=data,keep_proportion=True)
-            raw=out.tobytes(garbage=4,deflate=True); pages=len(out); out.close(); file_type="IMAGE"
+            raw=out.tobytes(garbage=1,deflate=True); pages=len(out); out.close(); file_type="IMAGE"
         if len(raw)>60*1024*1024: raise ValueError("Processed document is too large.")
     except Exception as e:
         return jsonify(error=str(e) if isinstance(e,ValueError) else "Invalid, damaged, encrypted or unsupported document."),400
@@ -166,9 +178,18 @@ def create_order():
     except ValueError: copies=0
     if not 1<=copies<=10: return jsonify(error="Copies must be between 1 and 10."),400
     oid=secrets.token_hex(4).upper(); amount=round(pages*copies*PRICE_PER_PAGE,2)
-    with lock: jobs[oid]={"id":oid,"data":raw,"pages":pages,"copies":copies,"amount":amount,"status":"PAYMENT_PENDING","payment":"UNVERIFIED","created":time.time(),"file_type":file_type,"sides":sides,"color":color,
+    with lock: job=jobs[oid]={"id":oid,"data":raw,"pages":pages,"copies":copies,"amount":amount,"status":"PAYMENT_PENDING","payment":"UNVERIFIED","created":time.time(),"file_type":file_type,"sides":sides,"color":color,
       "settings":"A4 %s · %s · %s"%(request.form.get("orientation","auto") if request.form.get("orientation") in ("portrait","landscape") else "auto","two-sided" if sides=="two" else "one-sided","black & white" if color=="bw" else "colour")}
-    return jsonify(order_id=oid,pages=pages,copies=copies,amount=amount,upi_id=UPI_ID,sides=sides,color=color)
+    return jsonify(order_id=oid,pages=pages,copies=copies,amount=amount,upi_id=UPI_ID,sides=sides,color=color,pay=pay_links(job))
+@app.post("/api/orders/<oid>/paid")
+def order_paid(oid):
+    """Customer taps 'I've paid'. This only alerts the owner; the owner still verifies the credit and approves."""
+    if not rate_limit("paid:"+request.remote_addr,30): return jsonify(error="Slow down."),429
+    with lock:
+        j=jobs.get(oid)
+        if not j: return jsonify(error="Order expired."),404
+        if j["status"]=="PAYMENT_PENDING": j["paid_claim"]=True
+    return jsonify(ok=True)
 @app.get("/api/orders/<oid>/status")
 def order_status(oid):
     """Public, minimal: lets the customer see progress. Reveals only a status word."""
@@ -183,7 +204,7 @@ def order_status(oid):
 def qr(oid):
     with lock: j=jobs.get(oid)
     if not j:return "Order expired",404
-    uri="upi://pay?"+urlencode({"pa":UPI_ID,"pn":SHOP_NAME,"am":f'{j["amount"]:.2f}',"cu":"INR","tn":f"PRINT_{oid}"})
+    uri=pay_links(j)["upi"]
     im=qrcode.make(uri); b=io.BytesIO(); im.save(b,format="PNG"); b.seek(0)
     return send_file(b,mimetype="image/png",max_age=0)
 def _today_stats():
@@ -198,7 +219,7 @@ def admin_orders():
     rows.sort(key=lambda x:x["id"],reverse=True)
     return jsonify(jobs=rows,total=len(rows),pending=sum(x["status"]=="PAYMENT_PENDING" for x in rows),
       revenue=sum(x["amount"] for x in rows),agent_online=time.time()-last_agent_poll[0]<20,
-      queued=sum(x["status"]=="QUEUED" for x in rows),printing=sum(x["status"]=="PRINTING" for x in rows),errors=sum(x["status"]=="PRINT_ERROR" for x in rows),
+      claims=sum(bool(x.get("paid_claim")) and x["status"]=="PAYMENT_PENDING" for x in rows),queued=sum(x["status"]=="QUEUED" for x in rows),printing=sum(x["status"]=="PRINTING" for x in rows),errors=sum(x["status"]=="PRINT_ERROR" for x in rows),
       today=_today_stats(),history=history[:500],server_time=time.time())
 @app.post("/api/admin/login")
 def login():
@@ -218,6 +239,7 @@ def approve(oid):
         j=jobs.get(oid)
         if not j or j["status"]!="PAYMENT_PENDING": return jsonify(error="Order not awaiting payment."),400
         j["payment"]="VERIFIED_BY_OWNER"; j["status"]="QUEUED"   # paid -> print agent picks it up
+        queue_cv.notify_all()                                      # wake the waiting agent instantly
     return jsonify(ok=True)
 @app.post("/api/admin/orders/<oid>/reject")
 @admin_required
@@ -234,7 +256,7 @@ def print_order(oid):
         j=jobs.get(oid)
         if not j or j["status"] not in ("APPROVED","PRINT_ERROR"): return jsonify(error="Cannot print this order."),400
         if j["payment"]!="VERIFIED_BY_OWNER": return jsonify(error="Payment must be verified first."),403
-        j["status"]="QUEUED"; j.pop("last_error",None)
+        j["status"]="QUEUED"; j.pop("last_error",None); queue_cv.notify_all()
     return jsonify(ok=True)
 def agent_required(fn):
     @wraps(fn)
@@ -243,18 +265,30 @@ def agent_required(fn):
         if not AGENT_TOKEN or not hmac.compare_digest(auth.encode(),("Bearer "+AGENT_TOKEN).encode()): abort(401)
         return fn(*a,**kw)
     return wrapped
+@app.get("/agent/ping")
+@agent_required
+def agent_ping():
+    """Token / connectivity check (does not claim any job)."""
+    last_agent_poll[0]=time.time(); return jsonify(ok=True)
 @app.get("/agent/next")
 @agent_required
 def agent_next():
-    """Shop PC polls here. Returns one paid job and marks it PRINTING (claimed)."""
-    now=time.time(); last_agent_poll[0]=now
+    """Shop PC asks for work. With ?wait=N the request is held open (long-poll) until a paid job
+    is queued, so printing starts the moment the owner approves instead of on the next poll."""
+    try: wait=max(0.0,min(25.0,float(request.args.get("wait","0"))))
+    except ValueError: wait=0.0
+    end=time.time()+wait
     with lock:
-        for j in sorted(jobs.values(),key=lambda x:x["created"]):
-            stale=j["status"]=="PRINTING" and now-j.get("claimed",0)>180
-            if (j["status"]=="QUEUED" or stale) and j["payment"]=="VERIFIED_BY_OWNER":
-                j["status"]="PRINTING"; j["claimed"]=now
-                return jsonify(id=j["id"],copies=j["copies"],pages=j["pages"],sides=j.get("sides","one"),color=j.get("color","color"))
-    return jsonify(id=None)
+        while True:
+            now=time.time(); last_agent_poll[0]=now
+            for j in sorted(jobs.values(),key=lambda x:x["created"]):
+                stale=j["status"]=="PRINTING" and now-j.get("claimed",0)>180
+                if (j["status"]=="QUEUED" or stale) and j["payment"]=="VERIFIED_BY_OWNER":
+                    j["status"]="PRINTING"; j["claimed"]=now
+                    return jsonify(id=j["id"],copies=j["copies"],pages=j["pages"],sides=j.get("sides","one"),color=j.get("color","color"))
+            left=end-now
+            if left<=0: return jsonify(id=None)
+            queue_cv.wait(min(left,5))
 @app.get("/agent/job/<oid>/pdf")
 @agent_required
 def agent_pdf(oid):

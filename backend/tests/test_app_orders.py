@@ -48,4 +48,34 @@ class OrderTests(unittest.TestCase):
         self.assertEqual(self.c.get("/agent/next", headers={"Authorization": "Bearer t\u00f6k"}).status_code, 401)
 
 
+    def test_pay_links_prefill_amount_and_encode_spaces(self):
+        r = self.order({"file": (io.BytesIO(pdf()), "a.pdf")}, copies="3")
+        pay = r.json["pay"]
+        self.assertTrue(pay["phonepe"].startswith("phonepe://pay?"))
+        for k in ("upi", "phonepe", "gpay", "paytm"):
+            self.assertIn("am=12.00", pay[k]); self.assertIn("cu=INR", pay[k]); self.assertNotIn("+", pay[k])
+        self.assertIn("tn=PRINT_" + r.json["order_id"], pay["upi"])
+
+    def test_paid_claim_only_flags_never_approves(self):
+        oid = self.order({"file": (io.BytesIO(pdf()), "a.pdf")}, copies="1").json["order_id"]
+        self.assertEqual(self.c.post(f"/api/orders/{oid}/paid", headers=self.h).status_code, 200)
+        j = A.jobs[oid]; self.assertTrue(j["paid_claim"]); self.assertEqual((j["status"], j["payment"]), ("PAYMENT_PENDING", "UNVERIFIED"))
+        self.assertEqual(self.c.get("/agent/next", headers={"Authorization": "Bearer tok"}).json["id"], None)   # still not printable
+        self.assertEqual(self.c.post("/api/orders/NOPE/paid", headers=self.h).status_code, 404)
+
+    def test_ping_does_not_claim_and_long_poll_wakes_on_approval(self):
+        import threading
+        oid = self.order({"file": (io.BytesIO(pdf()), "a.pdf")}, copies="1").json["order_id"]
+        auth = {"Authorization": "Bearer tok"}
+        self.assertEqual(self.c.get("/agent/ping", headers=auth).status_code, 200)
+        out = {}
+        def poll():
+            t = time.time(); out["j"] = A.app.test_client().get("/agent/next?wait=10", headers=auth).json; out["dt"] = time.time() - t
+        th = threading.Thread(target=poll); th.start(); time.sleep(0.5)
+        with A.lock:
+            A.jobs[oid]["payment"] = "VERIFIED_BY_OWNER"; A.jobs[oid]["status"] = "QUEUED"; A.queue_cv.notify_all()
+        th.join(5)
+        self.assertEqual(out["j"]["id"], oid); self.assertLess(out["dt"], 2)
+
+
 if __name__ == "__main__": unittest.main()

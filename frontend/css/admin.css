@@ -79,3 +79,5 @@ tr.hot td{background:#fbfaff}
 .chips{display:flex;gap:6px}.chip{min-height:32px;padding:4px 14px;border-radius:999px;background:transparent;color:var(--ink);border:1px solid var(--mist);font-size:13px}
 .chip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
 .sum{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--stone)}.sum b{color:var(--ink);font-size:16px;font-weight:600}
+
+tr.claimed td{background:#eef8f1}

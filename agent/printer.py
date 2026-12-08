@@ -95,20 +95,33 @@ def print_pdf_from_memory(raw, copies, sides="one", color="color"):
     try:
         dc.StartDoc("AMANATH Print Pro customer order")
         started = True
+        cache = {}
+        use_cache = copies > 1 and len(doc) <= 8   # render once, reuse for every copy (small jobs only: memory)
+
+        def render(page):
+            if use_cache and page.number in cache:
+                return cache[page.number]
+            # 300 dpi is plenty for A4 and 4x faster than rendering at 600 dpi; Windows scales it to the sheet
+            rdpi = min(300, max(72, dc.GetDeviceCaps(88)))
+            pix = page.get_pixmap(matrix=fitz.Matrix(rdpi / 72, rdpi / 72), alpha=False, colorspace=fitz.csRGB)
+            im = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+            if color == "bw":
+                im = im.convert("L").convert("RGB")
+            if use_cache:
+                cache[page.number] = im
+            return im
+
         for c in range(copies):
             for page in doc:
                 pw, ph = dc.GetDeviceCaps(HORZRES), dc.GetDeviceCaps(VERTRES)
-                dpi_x, dpi_y = max(72, dc.GetDeviceCaps(88)), max(72, dc.GetDeviceCaps(90))
                 if pw <= 0 or ph <= 0:
                     raise RuntimeError("Printer reports no printable area.")
-                pix = page.get_pixmap(matrix=fitz.Matrix(dpi_x / 72, dpi_y / 72), alpha=False, colorspace=fitz.csRGB)
-                im = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
-                if color == "bw":
-                    im = im.convert("L").convert("RGB")
-                im.thumbnail((pw, ph), Image.Resampling.LANCZOS)
-                x, y = (pw - im.width) // 2, (ph - im.height) // 2
+                im = render(page)
+                k = min(pw / im.width, ph / im.height)          # fit inside the printable area
+                dw, dh = int(im.width * k), int(im.height * k)
+                x, y = (pw - dw) // 2, (ph - dh) // 2
                 dc.StartPage()
-                ImageWin.Dib(im).draw(dc.GetHandleOutput(), (x, y, x + im.width, y + im.height))
+                ImageWin.Dib(im).draw(dc.GetHandleOutput(), (x, y, x + dw, y + dh))
                 dc.EndPage()
                 if blank_back:
                     dc.StartPage()

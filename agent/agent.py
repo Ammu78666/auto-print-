@@ -34,15 +34,17 @@ try:
 except Exception as e:
     print("!!! Windows printing not available (run this on the Windows PC with pywin32):", e)
 try:
-    call("/agent/next"); print("Server connection + AGENT_TOKEN: OK")
+    call("/agent/ping"); print("Server connection + AGENT_TOKEN: OK")
 except urllib.error.HTTPError as e:
     print("!!! Server says HTTP %s. %s" % (e.code, "AGENT_TOKEN does not match Render's AGENT_TOKEN." if e.code == 401 else ""))
 except Exception as e:
     print("!!! Cannot reach SERVER_URL:", e)
 print("Waiting for paid orders (approve payment in /admin)...")
 while True:
+    t0 = time.time()
     try:
-        job = json.loads(call("/agent/next"))
+        # long-poll: the server holds this request open until a paid job is queued -> prints start instantly
+        job = json.loads(call("/agent/next?wait=25"))
         if job.get("id"):
             oid = job["id"]
             print("Printing order", oid, "copies", job["copies"], job.get("sides", "one") + "-sided", job.get("color", "color"))
@@ -58,4 +60,7 @@ while True:
             continue
     except Exception as e:
         print("agent error:", e)
-    time.sleep(3)
+        time.sleep(3)
+        continue
+    if time.time() - t0 < 1:   # server answered immediately with no job (older server?): don't spin
+        time.sleep(2)

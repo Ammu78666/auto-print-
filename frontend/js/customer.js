@@ -78,12 +78,71 @@ $('cropSave').onclick=async()=>{const p=photos[cropIndex],im=$('cropImage'),s=cs
  p.file=new File([blob],`cropped-${cropIndex+1}.jpg`,{type:'image/jpeg'});p.url=URL.createObjectURL(blob);p.rect=null;ensureRects();
  $('cropModal').classList.remove('open');render()};
 async function collageBlob(group,orientation){let first=new Image();first.src=group[0].url;await first.decode();let landscape=orientation==='landscape'||(orientation==='auto'&&first.naturalWidth>first.naturalHeight);let W=landscape?3508:2480,H=landscape?2480:3508,c=document.createElement('canvas');c.width=W;c.height=H;let x=c.getContext('2d');x.fillStyle='white';x.fillRect(0,0,W,H);for(let i=0;i<group.length;i++){let p=group[i],im=new Image();im.src=p.url;await im.decode();let r=p.rect||defaultRects(group.length)[i],dx=r.x*W,dy=r.y*H,dw=r.w*W,dh=r.h*H,s=Math.min(dw/im.naturalWidth,dh/im.naturalHeight),w=im.naturalWidth*s,h=im.naturalHeight*s;x.drawImage(im,dx+(dw-w)/2,dy+(dh-h)/2,w,h)}return await new Promise(r=>c.toBlob(r,'image/jpeg',.95))}
-$('submit').onclick=async()=>{let status=$('status'),btn=$('submit');try{status.textContent='Preparing your pages…';btn.disabled=true;let fd=new FormData(),pdf=pdfFile;if(pdf){fd.append('file',pdf)}else{if(!photos.length)throw Error('Please upload a document or take a photo first.');if($('layout').value==='collage'){let gs=groups();for(let i=0;i<gs.length;i++){let b=await collageBlob(gs[i],$('orientation').value);fd.append('files',b,`arranged-page-${i+1}.jpg`)}}else{for(let i=0;i<photos.length;i++)fd.append('files',photos[i].file,`photo-${i+1}.${photos[i].file.type==='image/png'?'png':'jpg'}`)}}fd.append('copies',$('copies').value);fd.append('orientation',$('orientation').value);fd.append('sides',val('sides'));fd.append('color',val('color'));let r=await fetch('/api/orders',{method:'POST',body:fd,headers:{'X-CSRF-Token':(await (await fetch('/api/csrf')).json()).csrf}}),j=await r.json();if(!r.ok)throw Error(j.error||'Could not create order.');$('result').innerHTML=`<h2>Order ${j.order_id}</h2><p>${j.pages} page(s) × ${j.copies} cop${j.copies>1?'ies':'y'} · ${j.sides==='two'?'both sides':'one side'} · ${j.color==='bw'?'black &amp; white':'colour'}</p><div style="font-size:30px;font-weight:600;color:var(--ink)">₹${j.amount.toFixed(2)}</div><img class="qr" id="qrimg" src="/api/orders/${j.order_id}/qr" alt="UPI payment QR"><p>UPI ID: <b>${j.upi_id}</b></p><ol class="steps" id="steps"><li>Pay</li><li>Verified</li><li>Printing</li><li>Ready</li></ol><p class="orderstate" id="orderState">Waiting for payment — pay using the QR above.</p><p class="muted">The shop owner verifies your payment, then your print starts automatically.</p>`;trackOrder(j.order_id);status.textContent='Order submitted. Complete payment and keep this screen open.'}catch(e){status.textContent=e.message}finally{btn.disabled=false}};
+/* ---------- faster uploads: shrink big phone photos to A4@300dpi before sending ---------- */
+async function shrink(file){
+  if(!isImg(file))return file;
+  try{
+    const bm=await createImageBitmap(file,{imageOrientation:'from-image'});
+    const k=Math.min(1,3508/Math.max(bm.width,bm.height));
+    if(k===1&&file.size<1.5*1024*1024){bm.close&&bm.close();return file}
+    const c=document.createElement('canvas');c.width=Math.round(bm.width*k);c.height=Math.round(bm.height*k);
+    const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(bm,0,0,c.width,c.height);bm.close&&bm.close();
+    const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.9));
+    return blob&&blob.size<file.size?blob:file;
+  }catch(e){return file}
+}
+function upload(url,fd,csrf,onProgress){return new Promise((resolve,reject)=>{
+  const x=new XMLHttpRequest();x.open('POST',url);x.setRequestHeader('X-CSRF-Token',csrf);x.responseType='json';
+  x.upload.onprogress=e=>{if(e.lengthComputable)onProgress(Math.round(e.loaded/e.total*100))};
+  x.onload=()=>resolve({ok:x.status>=200&&x.status<300,json:x.response||{}});x.onerror=()=>reject(Error('Network error. Check your connection and try again.'));x.send(fd)})}
+
+$('submit').onclick=async()=>{const status=$('status'),btn=$('submit');
+ try{
+  btn.disabled=true;status.textContent='Preparing your pages…';
+  const csrfP=fetch('/api/csrf').then(r=>r.json());          // fetched while the pages are being prepared
+  const fd=new FormData();
+  if(pdfFile){fd.append('file',pdfFile)}
+  else{
+   if(!photos.length)throw Error('Please upload a document or take a photo first.');
+   if($('layout').value==='collage'){const gs=groups();for(let i=0;i<gs.length;i++){status.textContent=`Arranging page ${i+1} of ${gs.length}…`;fd.append('files',await collageBlob(gs[i],$('orientation').value),`arranged-page-${i+1}.jpg`)}}
+   else{for(let i=0;i<photos.length;i++){status.textContent=photos.length>1?`Optimising photo ${i+1} of ${photos.length}…`:'Optimising photo…';
+     const f=await shrink(photos[i].file);fd.append('files',f,`photo-${i+1}.${f.type==='image/png'?'png':'jpg'}`)}}}
+  fd.append('copies',$('copies').value);fd.append('orientation',$('orientation').value);fd.append('sides',val('sides'));fd.append('color',val('color'));
+  const csrf=(await csrfP).csrf;
+  const {ok,json:j}=await upload('/api/orders',fd,csrf,p=>{status.textContent=p<100?`Uploading… ${p}%`:'Checking your document…'});
+  if(!ok)throw Error(j.error||'Could not create order.');
+  showOrder(j);status.textContent='Order created. Pay now — your print starts as soon as the shop confirms.';
+ }catch(e){status.textContent=e.message}finally{btn.disabled=false}};
+
+/* ---------- payment: open PhonePe / any UPI app with the amount pre-filled ---------- */
+const IS_MOBILE=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+let orderId=null,payTapped=false;
+function showOrder(j){orderId=j.order_id;payTapped=false;
+ const opt=`${j.pages} page(s) × ${j.copies} cop${j.copies>1?'ies':'y'} · ${j.sides==='two'?'both sides':'one side'} · ${j.color==='bw'?'black &amp; white':'colour'}`;
+ $('result').innerHTML=`<h2>Order ${j.order_id}</h2><p>${opt}</p><div class="total">₹${j.amount.toFixed(2)}</div>
+  <div id="paybox">
+   ${IS_MOBILE?`<a class="btn full" id="payPhonePe" href="${j.pay.phonepe}">Pay ₹${j.amount.toFixed(2)} with PhonePe</a>
+   <a class="btn secondary full" id="payOther" href="${j.pay.upi}">Other UPI apps (GPay, Paytm, BHIM…)</a>
+   <p class="hint">The amount is filled in for you — just enter your UPI PIN.</p><p class="hint warnhint" id="payHelp" hidden>PhonePe did not open? Tap “Other UPI apps”, or scan the QR below from another phone.</p>`
+   :`<p class="hint">Scan this QR with PhonePe, GPay, Paytm or any UPI app. The amount is filled in — just enter your UPI PIN.</p>`}
+   <details class="qrwrap" ${IS_MOBILE?'':'open'}><summary>${IS_MOBILE?'Show QR code':'UPI QR code'}</summary><img class="qr" id="qrimg" src="/api/orders/${j.order_id}/qr" alt="UPI payment QR"><p>UPI ID: <b>${j.upi_id}</b></p></details>
+   <button class="btn secondary full" id="paidBtn">I’ve paid</button>
+  </div>
+  <ol class="steps" id="steps"><li>Pay</li><li>Verified</li><li>Printing</li><li>Ready</li></ol>
+  <p class="orderstate" id="orderState">Waiting for payment…</p><p class="muted">The shop owner verifies your payment, then your print starts automatically.</p>`;
+ const tap=()=>{payTapped=true;setTimeout(()=>{if(document.visibilityState==='visible'&&$('payHelp'))$('payHelp').hidden=false},2500)};
+ ['payPhonePe','payOther'].forEach(id=>$(id)&&($(id).onclick=tap));
+ $('paidBtn').onclick=async()=>{const b=$('paidBtn');b.disabled=true;
+  try{const t=(await (await fetch('/api/csrf')).json()).csrf;const r=await fetch(`/api/orders/${orderId}/paid`,{method:'POST',headers:{'X-CSRF-Token':t}});
+   if(!r.ok)throw Error();b.textContent='Sent ✓ — waiting for the shop to confirm'}catch(e){b.disabled=false;b.textContent='Could not send — tap to retry'}};
+ trackOrder(j.order_id);$('result').scrollIntoView({behavior:'smooth',block:'start'})}
+document.addEventListener('visibilitychange',()=>{ // back from the UPI app: nudge the customer
+ if(document.visibilityState==='visible'&&payTapped&&$('paidBtn')&&!$('paidBtn').disabled){$('paidBtn').textContent='Done paying? Tap “I’ve paid”';$('paidBtn').classList.remove('secondary')}});
 
 let trackTimer=null;
-function trackOrder(id){clearInterval(trackTimer);const MAP={WAITING_PAYMENT:[0,'Waiting for payment — pay using the QR above.'],QUEUED:[1,'Payment verified. Your print is in the queue.'],PRINTING:[2,'Printing now…'],PRINTED:[4,'Your print is ready — please collect it at the counter.'],REJECTED:[0,'The shop could not verify this payment. Please contact the shop.'],EXPIRED:[0,'This order has expired. Please place a new order.']};
+function trackOrder(id){clearInterval(trackTimer);const MAP={WAITING_PAYMENT:[0,'Waiting for payment…'],QUEUED:[1,'Payment verified. Your print is in the queue.'],PRINTING:[2,'Printing now…'],PRINTED:[4,'Your print is ready — please collect it at the counter.'],REJECTED:[0,'The shop could not verify this payment. Please contact the shop.'],EXPIRED:[0,'This order has expired. Please place a new order.']};
  const tick=async()=>{try{const s=(await (await fetch(`/api/orders/${id}/status`)).json()).status,[n,t]=MAP[s]||MAP.EXPIRED,st=$('steps'),os=$('orderState');if(!st||!os){clearInterval(trackTimer);return}
   [...st.children].forEach((li,i)=>li.className=i<n?'done':(i===n?'now':''));os.textContent=t;os.className='orderstate'+(s==='PRINTED'?' ok':'');
-  if(s!=='WAITING_PAYMENT')$('qrimg')&&($('qrimg').style.display='none');
+  if(s!=='WAITING_PAYMENT'&&$('paybox'))$('paybox').style.display='none';
   if(['PRINTED','REJECTED','EXPIRED'].includes(s))clearInterval(trackTimer)}catch(e){}};
- tick();trackTimer=setInterval(tick,4000)}
+ tick();trackTimer=setInterval(tick,3000)}

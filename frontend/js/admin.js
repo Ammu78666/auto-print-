@@ -1,6 +1,6 @@
 // AMANATH admin console — static page driven by the backend JSON API.
 const app = document.getElementById('app');
-let csrf = '', data = null, tab = 'all', q = '', hf = 'all', lastPending = null, timer = null;
+let csrf = '', data = null, tab = 'all', q = '', hf = 'all', lastPending = null, lastClaims = null, timer = null;
 const store = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 let sound = store.get('sound', '1') === '1';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -70,15 +70,15 @@ function orderRow(j) {
   if (j.status === 'PAYMENT_PENDING') acts.push(`<button data-a="approve" data-id="${esc(j.id)}">Approve &amp; print</button>`);
   if (['APPROVED', 'PRINT_ERROR'].includes(j.status)) acts.push(`<button data-a="print" data-id="${esc(j.id)}">${j.status === 'PRINT_ERROR' ? 'Retry print' : 'Send to printer'}</button>`);
   acts.push(`<button class="ghost" data-a="reject" data-id="${esc(j.id)}">${j.status === 'PAYMENT_PENDING' ? 'Reject' : 'Delete'}</button>`);
-  return `<tr class="${j.status === 'PAYMENT_PENDING' ? 'hot' : ''}"><td data-l="Order"><b class="mono">#${esc(j.id)}</b><br><span class="muted">${esc(j.file_type)} · ${ago(j.age)}</span></td>
+  return `<tr class="${j.status === 'PAYMENT_PENDING' ? 'hot' : ''}${j.paid_claim && j.status === 'PAYMENT_PENDING' ? ' claimed' : ''}"><td data-l="Order"><b class="mono">#${esc(j.id)}</b><br><span class="muted">${esc(j.file_type)} · ${ago(j.age)}</span></td>
    <td data-l="Pages">${j.pages} × ${j.copies}</td><td data-l="Amount"><b>${inr(j.amount)}</b></td>
-   <td data-l="Status">${badge(j.status)}${j.last_error ? `<div class="errtxt">${esc(j.last_error)}</div>` : ''}</td>
+   <td data-l="Status">${badge(j.status)}${j.paid_claim && j.status === 'PAYMENT_PENDING' ? '<br><span class="badge ok" style="margin-top:6px">Customer says paid — verify</span>' : ''}${j.last_error ? `<div class="errtxt">${esc(j.last_error)}</div>` : ''}</td>
    <td data-l="Settings" class="muted">${esc(j.settings)}</td><td data-l=""><div class="actions">${acts.join('')}</div></td></tr>`;
 }
 
 function dashView() {
   const d = data, t = d.today;
-  const rows = d.jobs.filter(matches).map(orderRow).join('') || `<tr><td colspan="6" class="empty">${d.jobs.length ? 'No orders match this filter.' : 'No active orders right now. New orders appear here automatically.'}</td></tr>`;
+  const rows = d.jobs.filter(matches).sort((x, y) => (!!y.paid_claim - !!x.paid_claim) || (y.id < x.id ? -1 : 1)).map(orderRow).join('') || `<tr><td colspan="6" class="empty">${d.jobs.length ? 'No orders match this filter.' : 'No active orders right now. New orders appear here automatically.'}</td></tr>`;
   const tabs = [['all', 'All', d.total], ['pending', 'Awaiting payment', d.pending], ['queue', 'Print queue', d.queued + d.printing], ['errors', 'Failed', d.errors], ['history', 'Print history', d.history.length]];
   const hl = d.history.filter(h => (hf === 'all' || h.result === hf) && (!q || h.id.toLowerCase().includes(q.toLowerCase())));
   const hp = hl.filter(h => h.result === 'PRINTED');
@@ -99,7 +99,7 @@ function dashView() {
       <button class="ghost" id="snd" title="Sound alert for new orders">${sound ? '🔔 Alerts on' : '🔕 Alerts off'}</button><button class="ghost" id="lo">Log out</button></div></div>
   ${warn}
   <div class="kpis">
-    <div class="kpi ${d.pending ? 'accent' : ''}"><div class="kl">Awaiting payment</div><div class="kn">${d.pending}</div><div class="ks">verify in UPI app</div></div>
+    <div class="kpi ${d.pending ? 'accent' : ''}"><div class="kl">Awaiting payment</div><div class="kn">${d.pending}</div><div class="ks">${d.claims ? d.claims + ' say they have paid' : 'verify in UPI app'}</div></div>
     <div class="kpi"><div class="kl">In print queue</div><div class="kn">${d.queued + d.printing}</div><div class="ks">${d.printing ? d.printing + ' printing now' : 'waiting for agent'}</div></div>
     <div class="kpi ${d.errors ? 'warnk' : ''}"><div class="kl">Failed prints</div><div class="kn">${d.errors}</div><div class="ks">${d.errors ? 'needs retry' : 'all clear'}</div></div>
     <div class="kpi"><div class="kl">Printed today</div><div class="kn">${t.printed}</div><div class="ks">${t.pages} pages</div></div>
@@ -153,7 +153,8 @@ async function load(fresh) {
     if (r.status === 401) { data = null; return loginView(); }
     data = await r.json();
     if (lastPending !== null && data.pending > lastPending) { beep(); toast(`New order awaiting payment (${data.pending})`, 'warn'); }
-    lastPending = data.pending;
+    if (lastClaims !== null && data.claims > lastClaims) { beep(); toast('A customer says they have paid — check your UPI app', 'warn'); }
+    lastClaims = data.claims; lastPending = data.pending;
     if (!document.querySelector('.overlay') && document.activeElement?.id !== 'search') dashView();
   } catch { /* network hiccup: keep last view */ }
 }

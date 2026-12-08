@@ -39,6 +39,16 @@ then `SERVER_URL=http://127.0.0.1:8787` for the agent.
 Upload document (PDF / PNG / JPG / JPEG) or take a photo · crop tool (A4, A4 wide, square, 4:3, 3:4, rotate, zoom, reset) ·
 one-side / both-sides · colour / black & white · live price estimate · live order status after paying.
 
+## Payment
+On a phone the customer taps **Pay with PhonePe** (or any UPI app): the app opens with the amount pre-filled and only the UPI PIN is needed.
+On desktop a QR code is shown. After paying, the customer taps **I've paid**, which highlights the order in the admin panel.
+The owner still confirms the credit in the UPI app and approves — a personal UPI ID cannot be auto-verified
+(that needs a payment-gateway account such as PhonePe PG / Razorpay / Cashfree with a webhook).
+
+## Speed
+Agent long-polls the server (prints start ~instantly after approval) · photos are shrunk to A4@300dpi before upload ·
+gzip + ETag caching · pages rendered at 300 dpi once and reused for extra copies.
+
 ## Admin features
 Live dashboard, print-agent status, filters + search, new-order alerts, one-click approve & print, failed-print retry,
 print history with filters, totals and CSV export (`HISTORY_FILE` env keeps history across restarts when the disk persists).
