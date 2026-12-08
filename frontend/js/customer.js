@@ -117,29 +117,21 @@ $('submit').onclick=async()=>{const status=$('status'),btn=$('submit');
 /* ---------- payment: open PhonePe / any UPI app with the amount pre-filled ---------- */
 const IS_MOBILE=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 let orderId=null,payTapped=false;
-function copyText(t){try{if(navigator.clipboard&&window.isSecureContext)return navigator.clipboard.writeText(t)}catch(e){}
- return new Promise((res,rej)=>{const i=document.createElement('input');i.value=t;i.style.cssText='position:fixed;opacity:0';document.body.append(i);i.select();try{document.execCommand('copy')?res():rej()}catch(e){rej()}i.remove()})}
 function showOrder(j){orderId=j.order_id;payTapped=false;
  const opt=`${j.pages} page(s) × ${j.copies} cop${j.copies>1?'ies':'y'} · ${j.sides==='two'?'both sides':'one side'} · ${j.color==='bw'?'black &amp; white':'colour'}`;
- const amt=j.amount.toFixed(2),links=IS_MOBILE&&j.links;
- const manual=IS_MOBILE?`<ol class="howto"><li>Tap <b>Save QR</b> (or long-press the QR).</li><li>Open <b>PhonePe / GPay / Paytm</b> → <b>Scan</b> → pick the saved image from your gallery.</li><li>Check the amount <b>₹${amt}</b>, enter your UPI PIN.</li></ol>
-   <div class="paybtns"><a class="btn full" id="saveQr" href="/api/orders/${j.order_id}/qr?download=1" download="pay-${j.order_id}.png">Save QR to phone</a>
-   <button class="btn secondary" id="copyId" type="button">Copy UPI ID</button><button class="btn secondary" id="copyAmt" type="button">Copy ₹${amt}</button></div>
-   <p class="hint">Can’t scan? In your UPI app choose <b>Pay to UPI ID</b>, paste <b>${j.upi_id}</b>, enter exactly <b>₹${amt}</b> and add the note <b>PRINT_${j.order_id}</b>.</p>`
-  :`<p class="hint">Scan this QR with PhonePe, GPay, Paytm or any UPI app. The amount is filled in — just enter your UPI PIN.</p>`;
- const appLinks=links?`<details class="qrwrap"><summary>Try opening a UPI app directly</summary><a class="btn full" id="payPhonePe" href="${j.pay.phonepe}">Pay ₹${amt} with PhonePe</a><a class="btn secondary full" id="payOther" href="${j.pay.upi}">Other UPI apps</a><p class="hint">Some apps decline these links for security. If so, use the QR above.</p></details>`:'';
- $('result').innerHTML=`<h2>Order ${j.order_id}</h2><p>${opt}</p><div class="total">₹${amt}</div>
-  <div id="paybox">${manual}
-   <details class="qrwrap" open><summary>UPI QR code</summary><img class="qr" id="qrimg" src="/api/orders/${j.order_id}/qr" alt="UPI payment QR for ₹${amt}"><p>UPI ID: <b>${j.upi_id}</b></p></details>
-   ${appLinks}
+ $('result').innerHTML=`<h2>Order ${j.order_id}</h2><p>${opt}</p><div class="total">₹${j.amount.toFixed(2)}</div>
+  <div id="paybox">
+   ${IS_MOBILE?`<a class="btn full" id="payPhonePe" href="${j.pay.phonepe}">Pay ₹${j.amount.toFixed(2)} with PhonePe</a>
+   <a class="btn secondary full" id="payOther" href="${j.pay.upi}">Other UPI apps (GPay, Paytm, BHIM…)</a>
+   <p class="hint">The amount is filled in for you — just enter your UPI PIN.</p><p class="hint warnhint" id="payHelp" hidden>PhonePe did not open? Tap “Other UPI apps”, or scan the QR below from another phone.</p>`
+   :`<p class="hint">Scan this QR with PhonePe, GPay, Paytm or any UPI app. The amount is filled in — just enter your UPI PIN.</p>`}
+   <details class="qrwrap" ${IS_MOBILE?'':'open'}><summary>${IS_MOBILE?'Show QR code':'UPI QR code'}</summary><img class="qr" id="qrimg" src="/api/orders/${j.order_id}/qr" alt="UPI payment QR"><p>UPI ID: <b>${j.upi_id}</b></p></details>
    <button class="btn secondary full" id="paidBtn">I’ve paid</button>
   </div>
   <ol class="steps" id="steps"><li>Pay</li><li>Verified</li><li>Printing</li><li>Ready</li></ol>
   <p class="orderstate" id="orderState">Waiting for payment…</p><p class="muted">The shop owner verifies your payment, then your print starts automatically.</p>`;
- const flash=(el,t)=>{const o=el.textContent;el.textContent=t;setTimeout(()=>el.textContent=o,1600)};
- if($('copyId'))$('copyId').onclick=()=>copyText(j.upi_id).then(()=>flash($('copyId'),'Copied ✓')).catch(()=>flash($('copyId'),'Copy failed'));
- if($('copyAmt'))$('copyAmt').onclick=()=>copyText(amt).then(()=>flash($('copyAmt'),'Copied ✓')).catch(()=>flash($('copyAmt'),'Copy failed'));
- const tap=()=>{payTapped=true};['payPhonePe','payOther','saveQr'].forEach(id=>$(id)&&$(id).addEventListener('click',tap));
+ const tap=()=>{payTapped=true;setTimeout(()=>{if(document.visibilityState==='visible'&&$('payHelp'))$('payHelp').hidden=false},2500)};
+ ['payPhonePe','payOther'].forEach(id=>$(id)&&($(id).onclick=tap));
  $('paidBtn').onclick=async()=>{const b=$('paidBtn');b.disabled=true;
   try{const t=(await (await fetch('/api/csrf')).json()).csrf;const r=await fetch(`/api/orders/${orderId}/paid`,{method:'POST',headers:{'X-CSRF-Token':t}});
    if(!r.ok)throw Error();b.textContent='Sent ✓ — waiting for the shop to confirm'}catch(e){b.disabled=false;b.textContent='Could not send — tap to retry'}};

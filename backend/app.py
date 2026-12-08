@@ -39,9 +39,6 @@ PRICE_PER_PAGE=float(env("PRICE_PER_PAGE","2"))
 AGENT_TOKEN=env("AGENT_TOKEN","")
 MAX_PAGES=int(env("MAX_PAGES","100"))
 JOB_TTL=int(env("JOB_TTL_SECONDS","3600"))              # unpaid orders
-# UPI deep links (phonepe://, upi://) are declined by PhonePe/GPay for shop (merchant) UPI IDs unless they come from a
-# payment gateway, so they are OFF by default. Set ENABLE_UPI_LINKS=1 only if your UPI ID accepts them.
-ENABLE_UPI_LINKS=env("ENABLE_UPI_LINKS","0")=="1"
 PAID_JOB_TTL=int(env("PAID_JOB_TTL_SECONDS","86400"))   # paid orders wait longer for the print agent
 HISTORY_FILE=env("HISTORY_FILE",os.path.join(ROOT,"data","history.json"))
 def expired(j,now): return now-j["created"]>(PAID_JOB_TTL if j["payment"]=="VERIFIED_BY_OWNER" else JOB_TTL)
@@ -183,7 +180,7 @@ def create_order():
     oid=secrets.token_hex(4).upper(); amount=round(pages*copies*PRICE_PER_PAGE,2)
     with lock: job=jobs[oid]={"id":oid,"data":raw,"pages":pages,"copies":copies,"amount":amount,"status":"PAYMENT_PENDING","payment":"UNVERIFIED","created":time.time(),"file_type":file_type,"sides":sides,"color":color,
       "settings":"A4 %s · %s · %s"%(request.form.get("orientation","auto") if request.form.get("orientation") in ("portrait","landscape") else "auto","two-sided" if sides=="two" else "one-sided","black & white" if color=="bw" else "colour")}
-    return jsonify(order_id=oid,pages=pages,copies=copies,amount=amount,upi_id=UPI_ID,sides=sides,color=color,pay=pay_links(job),links=ENABLE_UPI_LINKS)
+    return jsonify(order_id=oid,pages=pages,copies=copies,amount=amount,upi_id=UPI_ID,sides=sides,color=color,pay=pay_links(job))
 @app.post("/api/orders/<oid>/paid")
 def order_paid(oid):
     """Customer taps 'I've paid'. This only alerts the owner; the owner still verifies the credit and approves."""
@@ -209,8 +206,7 @@ def qr(oid):
     if not j:return "Order expired",404
     uri=pay_links(j)["upi"]
     im=qrcode.make(uri); b=io.BytesIO(); im.save(b,format="PNG"); b.seek(0)
-    dl=request.args.get("download")=="1"
-    return send_file(b,mimetype="image/png",max_age=0,as_attachment=dl,download_name=f"pay-{oid}.png")
+    return send_file(b,mimetype="image/png",max_age=0)
 def _today_stats():
     d=local_day(time.time())
     with lock: h=[x for x in history if local_day(x["at"])==d]

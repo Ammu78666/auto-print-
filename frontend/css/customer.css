@@ -103,10 +103,3 @@ footer b{display:block;color:#fff;font-size:19px;font-weight:600;margin-bottom:8
 .qrwrap summary{cursor:pointer;font-size:14px;color:var(--ink)}
 .qrwrap .qr{margin:12px auto 8px}
 .warnhint{color:#8c1d18}
-
-.howto{margin:0 0 12px;padding-left:20px;font-size:15px;line-height:1.5;color:var(--ink)}
-.howto li{margin-bottom:4px}
-.paybtns{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.paybtns .full{grid-column:1/-1}
-.paybtns .btn{text-decoration:none}
-#result .qrwrap .qr{margin:12px auto 8px}
