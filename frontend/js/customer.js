@@ -150,7 +150,7 @@ function showOrder(j){orderId=j.order_id;payTapped=false;
      <p class="hint">The amount is filled in for you — just enter your UPI PIN.</p><p class="hint warnhint" id="payHelp" hidden>Google Pay did not open? Tap “Other UPI apps” (it lets you pick any installed app), or scan the QR code below.</p>${INAPP?`<p class="hint warnhint">You opened this page inside another app (WhatsApp, Instagram, Facebook…). Payment apps often cannot open from here. Tap ⋮ and choose “Open in Chrome” for best results.</p>`:''}`
      :`<p class="hint">Scan this QR with Google Pay, PhonePe, Paytm or any UPI app. The amount is filled in — just enter your UPI PIN.</p>`}
     <details class="qrwrap" ${IS_MOBILE?'':'open'}><summary>${IS_MOBILE?'Show QR code':'UPI QR code'}</summary><img class="qr" id="qrimg" src="/api/orders/${j.order_id}/qr" alt="UPI payment QR"><p>UPI ID: <b>${j.upi_id}</b></p></details>
-    <button class="btn secondary full" id="paidBtn">I’ve paid</button></div>
+    <p class="hint">Payment failed or “bank limit” error? Try another UPI app or bank account, or tap <b>Pay cash</b> above and pay at the counter.</p><button class="btn secondary full" id="paidBtn">I’ve paid</button></div>
    <div id="cashPane" hidden><div class="cashbox"><div class="cashicon">💵</div><b>Pay ${amt} in cash at the counter</b><p class="muted">Show order number <b>#${j.order_id}</b> to the shop. Your print starts as soon as the shop receives your cash.</p></div>
     <button class="btn full" id="cashBtn">I’ll pay cash at the counter</button></div>
   </div></div>
