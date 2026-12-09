@@ -18,7 +18,7 @@ h2{font-size:28px;line-height:1.14;letter-spacing:-.022em;margin:0 0 16px}
 
 .photo-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:24px}
 .photo{background:var(--paper);border:1px solid var(--mist);border-radius:var(--r-card);padding:12px;min-width:0}
-.photo img{width:100%;height:150px;object-fit:contain;background:var(--parchment);border-radius:var(--r-sm)}
+.photo img{width:100%;height:150px;object-fit:contain;background:#fff;border:1px solid var(--mist);border-radius:var(--r-sm)}
 .photo .row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-top:12px;font-size:14px}
 
 .preview{background:var(--paper);border:1px solid var(--mist);max-width:240px;margin:20px auto;aspect-ratio:210/297;display:flex;align-items:center;justify-content:center;color:var(--stone);font-size:14px}
@@ -79,10 +79,6 @@ footer b{display:block;color:#fff;font-size:19px;font-weight:600;margin-bottom:8
 .orderstate{font-size:16px;margin:12px 0}
 .orderstate.ok{color:#1d5e38;font-weight:600}
 /* crop tool */
-.cropstage{position:relative;cursor:grab}
-.cropstage:active{cursor:grabbing}
-.cropstage img{position:absolute;left:0;top:0;max-width:none;max-height:none;transform-origin:center center;user-select:none;-webkit-user-drag:none;will-change:transform}
-.cropframe{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border:2px solid #fff;box-shadow:0 0 0 9999px rgba(41,40,39,.62);pointer-events:none}
 .cropframe i{position:absolute;background:rgba(255,255,255,.45)}
 .cropframe i:nth-child(1),.cropframe i:nth-child(2){top:0;bottom:0;width:1px}.cropframe i:nth-child(1){left:33.33%}.cropframe i:nth-child(2){left:66.66%}
 .cropframe i:nth-child(3),.cropframe i:nth-child(4){left:0;right:0;height:1px}.cropframe i:nth-child(3){top:33.33%}.cropframe i:nth-child(4){top:66.66%}
@@ -90,8 +86,6 @@ footer b{display:block;color:#fff;font-size:19px;font-weight:600;margin-bottom:8
 .ratios button{flex:none;min-height:36px;padding:6px 14px;border-radius:999px;border:1px solid #8a8987;background:transparent;color:#fff;font-size:14px;cursor:pointer}
 .ratios button.on{background:#fff;color:var(--ink);border-color:#fff}
 .croptools{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.zoomrow{flex:1;min-width:140px;display:flex;align-items:center;gap:8px;margin:0;color:#fff;font-size:14px}
-.zoomrow input{flex:1;min-height:0;padding:0}
 .modal .secondary{background:transparent;color:#fff;border-color:#fff}
 .modal .btn:not(.secondary){background:#fff;color:var(--ink)}
 
@@ -103,3 +97,40 @@ footer b{display:block;color:#fff;font-size:19px;font-weight:600;margin-bottom:8
 .qrwrap summary{cursor:pointer;font-size:14px;color:var(--ink)}
 .qrwrap .qr{margin:12px auto 8px}
 .warnhint{color:#8c1d18}
+
+/* ---- Android-style crop ---- */
+.crophead{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
+.cropstage{display:flex;align-items:center;justify-content:center;overflow:hidden}
+.cropbox{position:relative;flex:none;overflow:hidden;background:#fff;touch-action:none;user-select:none;-webkit-user-select:none}
+.cropbox canvas{display:block}
+.cropframe{position:absolute;border:2px solid #fff;box-shadow:0 0 0 9999px rgba(20,20,20,.62);touch-action:none;cursor:move}
+.cropframe i{position:absolute;background:rgba(255,255,255,.5);pointer-events:none}
+.cropframe i:nth-child(1),.cropframe i:nth-child(2){top:0;bottom:0;width:1px}.cropframe i:nth-child(1){left:33.33%}.cropframe i:nth-child(2){left:66.66%}
+.cropframe i:nth-child(3),.cropframe i:nth-child(4){left:0;right:0;height:1px}.cropframe i:nth-child(3){top:33.33%}.cropframe i:nth-child(4){top:66.66%}
+.cropframe .h{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;touch-action:none}
+.cropframe .h::after{content:"";position:absolute;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.35)}
+.cropframe .h[data-h=nw]{left:0;top:0}.cropframe .h[data-h=ne]{left:100%;top:0}.cropframe .h[data-h=sw]{left:0;top:100%}.cropframe .h[data-h=se]{left:100%;top:100%}
+.cropframe .h[data-h=n]{left:50%;top:0}.cropframe .h[data-h=s]{left:50%;top:100%}.cropframe .h[data-h=w]{left:0;top:50%}.cropframe .h[data-h=e]{left:100%;top:50%}
+.cropframe .h[data-h=nw]::after,.cropframe .h[data-h=ne]::after,.cropframe .h[data-h=sw]::after,.cropframe .h[data-h=se]::after{width:22px;height:22px;background:transparent;box-shadow:none;border:4px solid #fff}
+.cropframe .h[data-h=nw]::after{left:15px;top:15px;border-right:0;border-bottom:0}.cropframe .h[data-h=ne]::after{right:15px;top:15px;border-left:0;border-bottom:0}
+.cropframe .h[data-h=sw]::after{left:15px;bottom:15px;border-right:0;border-top:0}.cropframe .h[data-h=se]::after{right:15px;bottom:15px;border-left:0;border-top:0}
+.cropframe .h[data-h=n]::after,.cropframe .h[data-h=s]::after{left:11px;top:19px;width:22px;height:5px;border-radius:3px}
+.cropframe .h[data-h=w]::after,.cropframe .h[data-h=e]::after{top:11px;left:19px;width:5px;height:22px;border-radius:3px}
+.cropbox.locked .h[data-h=n],.cropbox.locked .h[data-h=s],.cropbox.locked .h[data-h=w],.cropbox.locked .h[data-h=e]{display:none}
+.ratios button{min-height:40px}
+
+/* ---- payment card ---- */
+.ordercard{background:var(--parchment);border:1px solid var(--mist);border-radius:var(--r-card);padding:18px;margin:6px 0 14px}
+.orderhead{display:flex;justify-content:space-between;align-items:flex-end;gap:12px}
+.oid{font-size:26px;font-weight:600;letter-spacing:.02em;font-family:ui-monospace,Menlo,Consolas,monospace}
+.ototal{text-align:right}.ordercard .total{margin:0;font-size:36px}
+#paybox{background:var(--paper);border:1px solid var(--mist);border-radius:var(--r-card);padding:14px;margin:12px 0 0}
+.paytabs{margin-bottom:12px}
+.paybtn{min-height:54px;font-size:17px;font-weight:540}
+.gpay{background:#fff!important;color:#202124!important;border:1.5px solid #dadce0!important;border-radius:var(--r-btn)!important;gap:10px}
+.gpay:hover{background:#f6f8fb!important}
+.gmark{width:26px;height:26px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-weight:700;font-size:15px;color:#fff;background:conic-gradient(from -45deg,#ea4335 0 25%,#fbbc05 0 50%,#34a853 0 75%,#4285f4 0)}
+.cashbox{background:var(--parchment);border-radius:var(--r-card);padding:20px;text-align:center}
+.cashbox .cashicon{font-size:40px}.cashbox p{margin:8px 0 0}
+#upiPane,#cashPane{display:flex;flex-direction:column;gap:10px}
+#upiPane[hidden],#cashPane[hidden]{display:none}

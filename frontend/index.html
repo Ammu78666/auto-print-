@@ -7,11 +7,11 @@
 <div class="field">Colour<div class="seg" role="radiogroup" aria-label="Colour"><label><input type="radio" name="color" value="color" checked><span>Colour</span></label><label><input type="radio" name="color" value="bw"><span>Black &amp; white</span></label></div></div>
 <div class="estimate" id="estimate" aria-live="polite"></div><p class="muted">Paper: A4 · 300 DPI output · Photos are fitted proportionally. The printer's physical margins still apply.</p><button class="btn full" id="submit">Continue to payment</button><p id="status" class="muted" role="status"></p><div id="result"></div><p class="hint">Payment is manually verified by the shop owner before printing.</p></section>
 </main>
-<div class="modal" id="cropModal"><h2>Crop &amp; adjust</h2>
-<div class="cropstage" id="cropStage"><img id="cropImage" alt="Crop preview" draggable="false"><div class="cropframe" id="cropFrame"><i></i><i></i><i></i><i></i></div></div>
+<div class="modal" id="cropModal"><div class="crophead"><h2>Crop photo</h2><span class="hint">Drag the corners · drag inside to move</span></div>
+<div class="cropstage" id="cropStage"><div class="cropbox" id="cropBox"><canvas id="cropCanvas"></canvas><div class="cropframe" id="cropFrame"><i></i><i></i><i></i><i></i><b class="h" data-h="nw"></b><b class="h" data-h="n"></b><b class="h" data-h="ne"></b><b class="h" data-h="e"></b><b class="h" data-h="se"></b><b class="h" data-h="s"></b><b class="h" data-h="sw"></b><b class="h" data-h="w"></b></div></div></div>
 <div class="ratios" id="cropRatios" role="radiogroup" aria-label="Crop shape"></div>
-<div class="croptools"><button class="btn secondary small" id="cropRotL" title="Rotate left">⟲ Rotate</button><button class="btn secondary small" id="cropRotR" title="Rotate right">Rotate ⟳</button><label class="zoomrow">Zoom <input id="cropZoom" type="range" min="1" max="4" step="0.01" value="1"></label><button class="btn secondary small" id="cropReset">Reset</button></div>
-<p class="hint">Drag the photo to position it · pinch, scroll or use the slider to zoom.</p>
-<div class="modalbar"><button class="btn secondary" id="cropCancel">Cancel</button><button class="btn" id="cropSave">Use photo</button></div></div>
+<div class="croptools"><button class="btn secondary small" id="cropRotL" title="Rotate left">⟲ Rotate</button><button class="btn secondary small" id="cropRotR" title="Rotate right">Rotate ⟳</button><button class="btn secondary small" id="cropReset">Reset</button></div>
+<p class="hint">Photos that do not fill the page are printed on a clean white background.</p>
+<div class="modalbar"><button class="btn secondary" id="cropCancel">Cancel</button><button class="btn" id="cropSave">Done</button></div></div>
 <footer><div><b>{{SHOP}}</b>Payment is manually verified by the shop owner before printing. Your files are held in memory only and removed after printing.</div></footer>
 <script>window.__CFG={{CONFIG}};</script><script src="/js/customer.js?v={{V}}"></script></body></html>

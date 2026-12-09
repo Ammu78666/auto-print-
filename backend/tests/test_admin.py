@@ -105,6 +105,19 @@ class AdminTests(unittest.TestCase):
         from store import Store
         self.assertEqual(Store(A.store.path, os.environ.get("DATABASE_URL", "")).kv_get("settings")["shop"], "Persisted")
 
+    def test_cash_payment_flow(self):
+        o = self.c.post("/api/orders", data={"file": (io.BytesIO(pdf()), "a.pdf")}, headers=self.h).json
+        self.assertIn("gpay_android", o["pay"]); self.assertIn("com.google.android.apps.nbu.paisa.user", o["pay"]["gpay_android"])
+        self.assertEqual(self.c.post("/api/orders/%s/cash" % o["order_id"], headers=self.h).status_code, 200)
+        self.assertEqual(self.c.post("/api/orders/NOPE/cash", headers=self.h).status_code, 404)
+        self.login(); r = self.c.get("/api/admin/orders").json
+        self.assertEqual((r["cash"], r["claims"]), (1, 1)); self.assertTrue(r["jobs"][0]["cash"])
+        self.assertEqual(self.c.post("/api/admin/orders/%s/approve" % o["order_id"], headers=self.h).status_code, 200)
+        j = A.jobs[o["order_id"]]; A.log_history(A.jobs.pop(o["order_id"]), "PRINTED")
+        self.assertEqual(A.history[0]["method"], "cash")
+        self.assertEqual(self.c.get("/api/admin/stats").json["by_method"]["cash"], j["amount"])
+        self.assertIn("Cash", self.c.get("/api/admin/history.csv").get_data(as_text=True))
+
     def test_versioned_assets_are_immutable(self):
         r = self.c.get("/css/theme.css?v=" + A.ASSET_V); self.assertIn("immutable", r.headers["Cache-Control"])
         self.assertNotIn("immutable", self.c.get("/css/theme.css").headers["Cache-Control"])

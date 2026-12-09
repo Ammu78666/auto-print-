@@ -76,7 +76,7 @@ def get_printer(pid=None, enabled_only=True):
     return None
 def log_history(j,result,note=""):
     row={"id":j["id"],"pages":j["pages"],"copies":j["copies"],"amount":j["amount"],"file_type":j["file_type"],
-         "sides":j.get("sides","one"),"color":j.get("color","color"),"printer":j.get("printer_label",""),"result":result,"note":note,"at":time.time()}
+         "sides":j.get("sides","one"),"color":j.get("color","color"),"printer":j.get("printer_label",""),"method":"cash" if j.get("cash") else "upi","result":result,"note":note,"at":time.time()}
     with lock:
         history.insert(0,row); hist_ids.add(row["id"])
     store.history_add(row)
@@ -161,7 +161,10 @@ def js(p): return _static("js",p)
 def pay_links(j):
     """UPI deep links with the amount pre-filled: the customer only has to enter their UPI PIN."""
     q=urlencode({"pa":settings["upi_id"],"pn":settings["payee"] or settings["shop"],"am":f'{j["amount"]:.2f}',"cu":"INR","tn":f'PRINT_{j["id"]}'},quote_via=quote)
-    return {"upi":"upi://pay?"+q,"phonepe":"phonepe://pay?"+q,"gpay":"tez://upi/pay?"+q,"paytm":"paytmmp://pay?"+q}
+    return {"upi":"upi://pay?"+q,"phonepe":"phonepe://pay?"+q,"gpay":"tez://upi/pay?"+q,"paytm":"paytmmp://pay?"+q,
+            # Google Pay: Android intent opens the app directly; iOS uses the gpay:// scheme
+            "gpay_android":"intent://upi/pay?"+q+"#Intent;scheme=upi;package=com.google.android.apps.nbu.paisa.user;end",
+            "gpay_ios":"gpay://upi/pay?"+q}
 @app.get("/api/config")
 def api_config(): return jsonify(public_config())
 @app.post("/api/orders")
@@ -235,7 +238,16 @@ def order_paid(oid):
     with lock:
         j=jobs.get(oid)
         if not j: return jsonify(error="Order expired."),404
-        if j["status"]=="PAYMENT_PENDING": j["paid_claim"]=True
+        if j["status"]=="PAYMENT_PENDING": j["paid_claim"]=True; j["cash"]=False
+    return jsonify(ok=True)
+@app.post("/api/orders/<oid>/cash")
+def order_cash(oid):
+    """Customer chooses to pay cash at the counter. The owner collects the cash, then approves as usual."""
+    if not rate_limit("cash:"+request.remote_addr,30): return jsonify(error="Slow down."),429
+    with lock:
+        j=jobs.get(oid)
+        if not j: return jsonify(error="Order expired."),404
+        if j["status"]=="PAYMENT_PENDING": j["cash"]=True; j["paid_claim"]=False
     return jsonify(ok=True)
 @app.get("/api/orders/<oid>/status")
 def order_status(oid):
@@ -286,6 +298,7 @@ def admin_stats():
         month=_sum(by_month.get(this_month,[])),all=_sum(rows),daily=daily,monthly=months,
         by_printer=[dict(printer=k,**_sum(v)) for k,v in sorted(by_printer.items())],
         by_color={"color":pg([x for x in printed if x.get("color")=="color"]),"bw":pg([x for x in printed if x.get("color")=="bw"])},
+        by_method={"upi":round(sum(x["amount"] for x in printed if x.get("method")!="cash"),2),"cash":round(sum(x["amount"] for x in printed if x.get("method")=="cash"),2)},
         by_sides={"one":pg([x for x in printed if x.get("sides")=="one"]),"two":pg([x for x in printed if x.get("sides")=="two"])},
         storage={"kind":store.kind,"durable":store.durable,"error":store.error})
 def _filter_history():
@@ -315,11 +328,11 @@ def admin_history():
 @admin_required
 def admin_history_csv():
     buf=io.StringIO(); w=csv.writer(buf)
-    w.writerow(["Order","Date","Time","Printer","Pages","Copies","Sheets printed","Colour","Sides","Amount (INR)","Result","Note"])
+    w.writerow(["Order","Date","Time","Printer","Pages","Copies","Sheets printed","Colour","Sides","Amount (INR)","Paid by","Result","Note"])
     for x in _filter_history():
         t=time.gmtime(x["at"]+TZ_MIN*60)
         w.writerow([x["id"],time.strftime("%Y-%m-%d",t),time.strftime("%H:%M",t),x.get("printer",""),x["pages"],x["copies"],x["pages"]*x["copies"],
-                    "B&W" if x.get("color")=="bw" else "Colour","Two-sided" if x.get("sides")=="two" else "One-sided",x["amount"],x["result"],x.get("note","")])
+                    "B&W" if x.get("color")=="bw" else "Colour","Two-sided" if x.get("sides")=="two" else "One-sided",x["amount"],"Cash" if x.get("method")=="cash" else "UPI",x["result"],x.get("note","")])
     return Response("\ufeff"+buf.getvalue(),mimetype="text/csv",headers={"Content-Disposition":"attachment; filename=print-history.csv"})
 
 UPI_RE=re.compile(r"^[A-Za-z0-9._\-]{2,64}@[A-Za-z][A-Za-z0-9]{1,30}$")
@@ -463,7 +476,7 @@ def admin_orders():
     rows.sort(key=lambda x:x["id"],reverse=True)
     return jsonify(jobs=rows,total=len(rows),pending=sum(x["status"]=="PAYMENT_PENDING" for x in rows),
       revenue=sum(x["amount"] for x in rows),agent_online=time.time()-last_agent_poll[0]<20,
-      claims=sum(bool(x.get("paid_claim")) and x["status"]=="PAYMENT_PENDING" for x in rows),queued=sum(x["status"]=="QUEUED" for x in rows),printing=sum(x["status"]=="PRINTING" for x in rows),errors=sum(x["status"]=="PRINT_ERROR" for x in rows),
+      claims=sum(bool(x.get("paid_claim") or x.get("cash")) and x["status"]=="PAYMENT_PENDING" for x in rows),cash=sum(bool(x.get("cash")) and x["status"]=="PAYMENT_PENDING" for x in rows),queued=sum(x["status"]=="QUEUED" for x in rows),printing=sum(x["status"]=="PRINTING" for x in rows),errors=sum(x["status"]=="PRINT_ERROR" for x in rows),
       today=_today_stats(),server_time=time.time(),shop=settings["shop"])
 @app.get("/agent/next")
 @agent_required

@@ -47,40 +47,51 @@ $('gallery').onclick=()=>$('files').click();$('camera').onclick=()=>$('cameraInp
 function renderArrange(){let root=$('arrangePages');root.innerHTML='';let gs=groups();gs.forEach((g,pi)=>{let label=document.createElement('div');label.className='page-label';label.textContent=`A4 page ${pi+1} · ${g.length} photo(s)`;let page=document.createElement('div');page.className='arrange-page';let ori=$('orientation').value;page.style.aspectRatio=ori==='landscape'?'297/210':(ori==='portrait'?'210/297':((g[0]&&g[0].file&&g[0].file.type&&g[0].file.type.startsWith('image/'))?'210/297':'210/297'));g.forEach((p,li)=>{let idx=pi*MAX_PER_PAGE+li,el=document.createElement('div');el.className='arrange-item';el.dataset.index=idx;el.style.left=(p.rect.x*100)+'%';el.style.top=(p.rect.y*100)+'%';el.style.width=(p.rect.w*100)+'%';el.style.height=(p.rect.h*100)+'%';let im=document.createElement('img');im.src=p.url;let h=document.createElement('div');h.className='resize-handle';el.append(im,h);el.addEventListener('pointerdown',e=>beginArrange(e,idx,page,el,e.target===h));page.append(el)});root.append(label,page)})}
 function beginArrange(e,index,page,el,resizing){e.preventDefault();e.stopPropagation();activeItem=index;document.querySelectorAll('.arrange-item').forEach(x=>x.classList.toggle('active',x===el));el.setPointerCapture(e.pointerId);let r=page.getBoundingClientRect(),p=photos[index].rect;drag={index,resizing,startX:e.clientX,startY:e.clientY,rect:{...p},pageW:r.width,pageH:r.height,el};el.onpointermove=ev=>{if(!drag||drag.index!==index)return;let dx=(ev.clientX-drag.startX)/drag.pageW,dy=(ev.clientY-drag.startY)/drag.pageH,n={...drag.rect};if(drag.resizing){n.w=Math.max(.12,Math.min(1-n.x,n.w+dx));n.h=Math.max(.10,Math.min(1-n.y,n.h+dy))}else{n.x=Math.max(0,Math.min(1-n.w,n.x+dx));n.y=Math.max(0,Math.min(1-n.h,n.y+dy))}photos[index].rect=n;drag.startX=ev.clientX;drag.startY=ev.clientY;drag.rect={...n};el.style.left=n.x*100+'%';el.style.top=n.y*100+'%';el.style.width=n.w*100+'%';el.style.height=n.h*100+'%'};el.onpointerup=el.onpointercancel=()=>{drag=null;el.onpointermove=null}}
 /* ---------- crop tool: fixed frame, pan / zoom / rotate the photo beneath it ---------- */
-const RATIOS=[['Original',0],['A4',210/297],['A4 wide',297/210],['Square',1],['4:3',4/3],['3:4',3/4]];
-let cs=null,cptr=new Map(),cpinch=null,cdrag=null;
-function buildRatios(){const box=$('cropRatios');box.innerHTML='';RATIOS.forEach(([n,r])=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.className=(cs.ratio===r?'on':'');b.onclick=()=>{cs.ratio=r;cs.z=1;cs.ox=cs.oy=0;buildRatios();cropLayout()};box.append(b)})}
-function cropLayout(){const st=$('cropStage').getBoundingClientRect();cs.W=st.width;cs.H=st.height;
- const rw=cs.rot%2?cs.ih:cs.iw,rh=cs.rot%2?cs.iw:cs.ih,ar=cs.ratio||rw/rh;
- let fw=Math.min(cs.W*.92,cs.H*.92*ar),fh=fw/ar;if(fh>cs.H*.92){fh=cs.H*.92;fw=fh*ar}
- Object.assign(cs,{fw,fh,rw,rh,cover:Math.max(fw/rw,fh/rh)});
- const f=$('cropFrame');f.style.width=fw+'px';f.style.height=fh+'px';cropApply()}
-function cropApply(){const s=cs.cover*cs.z,mx=Math.max(0,(cs.rw*s-cs.fw)/2),my=Math.max(0,(cs.rh*s-cs.fh)/2);
- cs.ox=Math.max(-mx,Math.min(mx,cs.ox));cs.oy=Math.max(-my,Math.min(my,cs.oy));
- $('cropImage').style.transform=`translate(${cs.W/2+cs.ox-cs.iw/2}px,${cs.H/2+cs.oy-cs.ih/2}px) rotate(${cs.rot*90}deg) scale(${s})`;$('cropZoom').value=cs.z}
-async function openCrop(i){cropIndex=i;const p=photos[i],im=$('cropImage');im.src=(p.orig||p).url;try{await im.decode()}catch(e){}
- $('cropModal').classList.add('open');cs={iw:im.naturalWidth,ih:im.naturalHeight,rot:0,z:1,ox:0,oy:0,ratio:0};
- im.style.width=cs.iw+'px';im.style.height=cs.ih+'px';buildRatios();cropLayout()}
-function cropRotate(d){cs.rot=(cs.rot+d+4)%4;cs.z=1;cs.ox=cs.oy=0;cropLayout()}
+const RATIOS=[['Free',0],['Original',-1],['Square',1],['4:3',4/3],['3:4',3/4],['A4',210/297]];
+let cs=null;
+const MINF=44;
+function buildRatios(){const box=$('cropRatios');box.innerHTML='';RATIOS.forEach(([n,r])=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.className=(cs.ratioKey===r?'on':'');b.onclick=()=>{cs.ratioKey=r;cs.ratio=r===-1?cs.rw/cs.rh:r;buildRatios();fitFrame();drawFrame()};box.append(b)});
+ $('cropBox').classList.toggle('locked',cs.ratioKey!==0)}
+function rotDims(){const o=cs.rot%2;cs.rw=o?cs.ih:cs.iw;cs.rh=o?cs.iw:cs.ih}
+function drawCanvas(){ // image (rotated) fitted inside the stage, edited at screen size
+ rotDims();const st=$('cropStage').getBoundingClientRect(),k=Math.min((st.width-24)/cs.rw,(st.height-24)/cs.rh);
+ cs.W=Math.max(60,Math.round(cs.rw*k));cs.H=Math.max(60,Math.round(cs.rh*k));
+ const c=$('cropCanvas'),dpr=Math.min(2,window.devicePixelRatio||1);c.width=cs.W*dpr;c.height=cs.H*dpr;c.style.width=cs.W+'px';c.style.height=cs.H+'px';
+ const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.save();x.translate(c.width/2,c.height/2);x.rotate(cs.rot*Math.PI/2);
+ const sc=(cs.rot%2?cs.H:cs.W)*dpr/cs.iw;x.scale(sc,sc);x.drawImage(cs.im,-cs.iw/2,-cs.ih/2);x.restore();
+ const b=$('cropBox');b.style.width=cs.W+'px';b.style.height=cs.H+'px'}
+function fitFrame(){ // largest centred frame of the chosen shape (90% of the photo)
+ const r=cs.ratio;let w=cs.W*.9,h=cs.H*.9;if(r){if(w/h>r)w=h*r;else h=w/r}else{w=cs.W;h=cs.H}
+ cs.f={x:(cs.W-w)/2,y:(cs.H-h)/2,w,h}}
+function drawFrame(){const f=$('cropFrame'),q=cs.f;f.style.left=q.x+'px';f.style.top=q.y+'px';f.style.width=q.w+'px';f.style.height=q.h+'px'}
+async function openCrop(i){cropIndex=i;const p=photos[i],im=new Image();im.src=(p.orig||p).url;try{await im.decode()}catch(e){}
+ $('cropModal').classList.add('open');cs={im,iw:im.naturalWidth,ih:im.naturalHeight,rot:0,ratioKey:0,ratio:0};
+ rotDims();drawCanvas();buildRatios();fitFrame();drawFrame()}
+function cropRotate(d){cs.rot=(cs.rot+d+4)%4;drawCanvas();if(cs.ratioKey===-1)cs.ratio=cs.rw/cs.rh;buildRatios();fitFrame();drawFrame()}
 $('cropRotL').onclick=()=>cropRotate(-1);$('cropRotR').onclick=()=>cropRotate(1);
-$('cropReset').onclick=()=>{Object.assign(cs,{rot:0,z:1,ox:0,oy:0,ratio:0});buildRatios();cropLayout()};
-$('cropZoom').oninput=e=>{cs.z=Number(e.target.value);cropApply()};
-$('cropStage').addEventListener('wheel',e=>{if(!cs)return;e.preventDefault();cs.z=Math.max(1,Math.min(4,cs.z*Math.exp(-e.deltaY*.0015)));cropApply()},{passive:false});
-$('cropStage').onpointerdown=e=>{if(!cs)return;cptr.set(e.pointerId,{x:e.clientX,y:e.clientY});$('cropStage').setPointerCapture(e.pointerId);
- if(cptr.size===1)cdrag={x:e.clientX,y:e.clientY,ox:cs.ox,oy:cs.oy};
- if(cptr.size===2){const a=[...cptr.values()];cpinch={d:Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y),z:cs.z}}};
-$('cropStage').onpointermove=e=>{if(!cptr.has(e.pointerId))return;cptr.set(e.pointerId,{x:e.clientX,y:e.clientY});
- if(cptr.size>=2&&cpinch){const a=[...cptr.values()],d=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);cs.z=Math.max(1,Math.min(4,cpinch.z*d/Math.max(1,cpinch.d)));cropApply()}
- else if(cdrag){cs.ox=cdrag.ox+e.clientX-cdrag.x;cs.oy=cdrag.oy+e.clientY-cdrag.y;cropApply()}};
-function endCrop(e){cptr.delete(e.pointerId);if(cptr.size<2)cpinch=null;if(cptr.size===1){const r=[...cptr.values()][0];cdrag={x:r.x,y:r.y,ox:cs.ox,oy:cs.oy}}if(!cptr.size)cdrag=null}
-$('cropStage').onpointerup=endCrop;$('cropStage').onpointercancel=endCrop;
-window.addEventListener('resize',()=>{if(cs&&$('cropModal').classList.contains('open'))cropLayout()});
+$('cropReset').onclick=()=>{cs.rot=0;cs.ratioKey=0;cs.ratio=0;drawCanvas();buildRatios();fitFrame();drawFrame()};
+let cdrag=null;
+$('cropFrame').addEventListener('pointerdown',e=>{if(!cs)return;e.preventDefault();const h=e.target.dataset&&e.target.dataset.h;
+ cdrag={h:h||'move',px:e.clientX,py:e.clientY,f:{...cs.f}};$('cropFrame').setPointerCapture(e.pointerId)});
+$('cropFrame').addEventListener('pointermove',e=>{if(!cdrag)return;const d=cdrag,dx=e.clientX-d.px,dy=e.clientY-d.py,o=d.f,W=cs.W,H=cs.H,cl=(v,a,b)=>Math.max(a,Math.min(b,v));let f;
+ if(d.h==='move'){f={x:cl(o.x+dx,0,W-o.w),y:cl(o.y+dy,0,H-o.h),w:o.w,h:o.h}}
+ else if(cs.ratio){ // locked shape: corner drags keep the ratio, anchored at the opposite corner
+  const hx=d.h.includes('e')?1:d.h.includes('w')?-1:0,hy=d.h.includes('s')?1:d.h.includes('n')?-1:0,sx=hx||1,sy=hy||1;
+  const ax=sx>0?o.x:o.x+o.w,ay=sy>0?o.y:o.y+o.h,availW=sx>0?W-ax:ax,availH=sy>0?H-ay:ay;
+  const nw=hx?Math.abs(o.x+(sx>0?o.w:0)+dx-ax):Math.abs(o.y+(sy>0?o.h:0)+dy-ay)*cs.ratio;
+  const w=cl(nw,MINF*Math.max(1,cs.ratio),Math.min(availW,availH*cs.ratio)),h=w/cs.ratio;f={x:sx>0?ax:ax-w,y:sy>0?ay:ay-h,w,h}}
+ else{let x1=o.x,y1=o.y,x2=o.x+o.w,y2=o.y+o.h;
+  if(d.h.includes('w'))x1=cl(o.x+dx,0,x2-MINF);if(d.h.includes('e'))x2=cl(o.x+o.w+dx,x1+MINF,W);
+  if(d.h.includes('n'))y1=cl(o.y+dy,0,y2-MINF);if(d.h.includes('s'))y2=cl(o.y+o.h+dy,y1+MINF,H);f={x:x1,y:y1,w:x2-x1,h:y2-y1}}
+ cs.f=f;drawFrame()});
+const endDrag=()=>{cdrag=null};$('cropFrame').addEventListener('pointerup',endDrag);$('cropFrame').addEventListener('pointercancel',endDrag);
+window.addEventListener('resize',()=>{if(cs&&$('cropModal').classList.contains('open')){drawCanvas();fitFrame();drawFrame()}});
 $('cropCancel').onclick=()=>$('cropModal').classList.remove('open');
-$('cropSave').onclick=async()=>{const p=photos[cropIndex],im=$('cropImage'),s=cs.cover*cs.z;
- const ow=Math.max(1,Math.round(cs.fw/s)),oh=Math.max(1,Math.round(cs.fh/s)),k=Math.min(1,4200/Math.max(ow,oh));
+$('cropSave').onclick=async()=>{const p=photos[cropIndex],f=cs.f,fx=f.x/cs.W,fy=f.y/cs.H,fw=f.w/cs.W,fh=f.h/cs.H;
+ const cx=fx*cs.rw,cy=fy*cs.rh,ow=Math.max(1,fw*cs.rw),oh=Math.max(1,fh*cs.rh),k=Math.min(1,4200/Math.max(ow,oh));
  const c=document.createElement('canvas');c.width=Math.max(1,Math.round(ow*k));c.height=Math.max(1,Math.round(oh*k));
- const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);
- x.translate(c.width/2,c.height/2);x.scale(k,k);x.translate(cs.ox/s,cs.oy/s);x.rotate(cs.rot*Math.PI/2);x.drawImage(im,-cs.iw/2,-cs.ih/2);
+ const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);   // white background
+ x.scale(k,k);x.translate(-cx,-cy);x.translate(cs.rw/2,cs.rh/2);x.rotate(cs.rot*Math.PI/2);x.drawImage(cs.im,-cs.iw/2,-cs.ih/2);
  const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.94));
  if(!p.orig)p.orig={file:p.file,url:p.url};else URL.revokeObjectURL(p.url);   // keep the original so it can be re-cropped
  p.file=new File([blob],`cropped-${cropIndex+1}.jpg`,{type:'image/jpeg'});p.url=URL.createObjectURL(blob);p.rect=null;ensureRects();
@@ -125,24 +136,33 @@ $('submit').onclick=async()=>{const status=$('status'),btn=$('submit');
 /* ---------- payment: open PhonePe / any UPI app with the amount pre-filled ---------- */
 const IS_MOBILE=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 let orderId=null,payTapped=false;
+const IS_IOS=/iPhone|iPad|iPod/i.test(navigator.userAgent);
 function showOrder(j){orderId=j.order_id;payTapped=false;
  const opt=`${j.pages} page(s) × ${j.copies} cop${j.copies>1?'ies':'y'} · ${j.sides==='two'?'both sides':'one side'} · ${j.color==='bw'?'black &amp; white':'colour'}`;
- $('result').innerHTML=`<h2>Order ${j.order_id}</h2><p>${opt}</p><div class="total">₹${j.amount.toFixed(2)}</div>
-  <div id="paybox">
-   ${IS_MOBILE?`<a class="btn full" id="payPhonePe" href="${j.pay.phonepe}">Pay ₹${j.amount.toFixed(2)} with PhonePe</a>
-   <a class="btn secondary full" id="payOther" href="${j.pay.upi}">Other UPI apps (GPay, Paytm, BHIM…)</a>
-   <p class="hint">The amount is filled in for you — just enter your UPI PIN.</p><p class="hint warnhint" id="payHelp" hidden>PhonePe did not open? Tap “Other UPI apps”, or scan the QR below from another phone.</p>`
-   :`<p class="hint">Scan this QR with PhonePe, GPay, Paytm or any UPI app. The amount is filled in — just enter your UPI PIN.</p>`}
-   <details class="qrwrap" ${IS_MOBILE?'':'open'}><summary>${IS_MOBILE?'Show QR code':'UPI QR code'}</summary><img class="qr" id="qrimg" src="/api/orders/${j.order_id}/qr" alt="UPI payment QR"><p>UPI ID: <b>${j.upi_id}</b></p></details>
-   <button class="btn secondary full" id="paidBtn">I’ve paid</button>
-  </div>
+ const gp=IS_IOS?j.pay.gpay_ios:j.pay.gpay_android,amt='₹'+j.amount.toFixed(2);
+ $('result').innerHTML=`<div class="ordercard"><div class="orderhead"><div><div class="hint">ORDER</div><div class="oid">#${j.order_id}</div></div><div class="ototal"><div class="hint">TOTAL</div><div class="total">${amt}</div></div></div>
+  <p class="muted">${opt}${j.printer?' · '+j.printer:''}</p>
+  <div id="paybox"><div class="seg paytabs" role="tablist"><label><input type="radio" name="paym" value="upi" checked><span>💳 Pay with UPI</span></label><label><input type="radio" name="paym" value="cash"><span>💵 Pay cash</span></label></div>
+   <div id="upiPane">
+    ${IS_MOBILE?`<a class="btn full paybtn gpay" id="payGpay" href="${gp}">Pay ${amt} with GPay</a>
+     <a class="btn secondary full paybtn" id="payOther" href="${j.pay.upi}">Other UPI apps (PhonePe, Paytm…)</a>
+     <p class="hint">The amount is filled in for you — just enter your UPI PIN.</p><p class="hint warnhint" id="payHelp" hidden>App did not open? Tap “Other UPI apps”, or scan the QR code below from another phone.</p>`
+     :`<p class="hint">Scan this QR with Google Pay, PhonePe, Paytm or any UPI app. The amount is filled in — just enter your UPI PIN.</p>`}
+    <details class="qrwrap" ${IS_MOBILE?'':'open'}><summary>${IS_MOBILE?'Show QR code':'UPI QR code'}</summary><img class="qr" id="qrimg" src="/api/orders/${j.order_id}/qr" alt="UPI payment QR"><p>UPI ID: <b>${j.upi_id}</b></p></details>
+    <button class="btn secondary full" id="paidBtn">I’ve paid</button></div>
+   <div id="cashPane" hidden><div class="cashbox"><div class="cashicon">💵</div><b>Pay ${amt} in cash at the counter</b><p class="muted">Show order number <b>#${j.order_id}</b> to the shop. Your print starts as soon as the shop receives your cash.</p></div>
+    <button class="btn full" id="cashBtn">I’ll pay cash at the counter</button></div>
+  </div></div>
   <ol class="steps" id="steps"><li>Pay</li><li>Verified</li><li>Printing</li><li>Ready</li></ol>
-  <p class="orderstate" id="orderState">Waiting for payment…</p><p class="muted">The shop owner verifies your payment, then your print starts automatically.</p>`;
+  <p class="orderstate" id="orderState">Waiting for payment…</p><p class="muted">The shop verifies your payment, then your print starts automatically.</p>`;
  const tap=()=>{payTapped=true;setTimeout(()=>{if(document.visibilityState==='visible'&&$('payHelp'))$('payHelp').hidden=false},2500)};
- ['payPhonePe','payOther'].forEach(id=>$(id)&&($(id).onclick=tap));
- $('paidBtn').onclick=async()=>{const b=$('paidBtn');b.disabled=true;
-  try{const t=(await (await fetch('/api/csrf')).json()).csrf;const r=await fetch(`/api/orders/${orderId}/paid`,{method:'POST',headers:{'X-CSRF-Token':t}});
-   if(!r.ok)throw Error();b.textContent='Sent ✓ — waiting for the shop to confirm'}catch(e){b.disabled=false;b.textContent='Could not send — tap to retry'}};
+ ['payGpay','payOther'].forEach(id=>$(id)&&($(id).onclick=tap));
+ document.querySelectorAll('input[name=paym]').forEach(r=>r.onchange=()=>{const cash=r.value==='cash'&&r.checked;if(!r.checked)return;$('upiPane').hidden=cash;$('cashPane').hidden=!cash});
+ const send=async(path,b,done)=>{b.disabled=true;
+  try{const t=(await (await fetch('/api/csrf')).json()).csrf;const r=await fetch(`/api/orders/${orderId}/${path}`,{method:'POST',headers:{'X-CSRF-Token':t}});
+   if(!r.ok)throw Error();b.textContent=done}catch(e){b.disabled=false;b.textContent='Could not send — tap to retry'}};
+ $('paidBtn').onclick=()=>send('paid',$('paidBtn'),'Sent ✓ — waiting for the shop to confirm');
+ $('cashBtn').onclick=()=>send('cash',$('cashBtn'),'Noted ✓ — please pay at the counter');
  trackOrder(j.order_id);$('result').scrollIntoView({behavior:'smooth',block:'start'})}
 document.addEventListener('visibilitychange',()=>{ // back from the UPI app: nudge the customer
  if(document.visibilityState==='visible'&&payTapped&&$('paidBtn')&&!$('paidBtn').disabled){$('paidBtn').textContent='Done paying? Tap “I’ve paid”';$('paidBtn').classList.remove('secondary')}});

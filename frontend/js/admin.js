@@ -131,9 +131,9 @@ function orderRow(j) {
   if (j.status === 'PAYMENT_PENDING') acts.push(`<button class="sm" data-a="approve" data-id="${esc(j.id)}">Approve &amp; print</button>`);
   if (['APPROVED', 'PRINT_ERROR'].includes(j.status)) acts.push(`<button class="sm" data-a="print" data-id="${esc(j.id)}">${j.status === 'PRINT_ERROR' ? 'Retry print' : 'Send to printer'}</button>`);
   acts.push(`<button class="sm ghost" data-a="reject" data-id="${esc(j.id)}">${j.status === 'PAYMENT_PENDING' ? 'Reject' : 'Delete'}</button>`);
-  const claim = j.paid_claim && j.status === 'PAYMENT_PENDING';
-  return `<tr class="${j.status === 'PAYMENT_PENDING' ? 'hot' : ''}${claim ? ' claimed' : ''}"><td><b class="mono">#${esc(j.id)}</b><br><span class="muted">${esc(j.file_type)} · ${ago(j.age)}</span></td>
-   <td>${j.pages} × ${j.copies}</td><td><b>${inr(j.amount)}</b></td><td>${badge(j.status)}${claim ? '<br><span class="badge ok" style="margin-top:6px">Customer says paid — verify</span>' : ''}${j.last_error ? `<div class="errtxt">${esc(j.last_error)}</div>` : ''}</td>
+  const claim = j.paid_claim && j.status === 'PAYMENT_PENDING', cashy = j.cash && j.status === 'PAYMENT_PENDING';
+  return `<tr class="${j.status === 'PAYMENT_PENDING' ? 'hot' : ''}${claim || cashy ? ' claimed' : ''}"><td><b class="mono">#${esc(j.id)}</b><br><span class="muted">${esc(j.file_type)} · ${ago(j.age)}</span></td>
+   <td>${j.pages} × ${j.copies}</td><td><b>${inr(j.amount)}</b></td><td>${badge(j.status)}${claim ? '<br><span class="badge ok" style="margin-top:6px">Customer says paid — verify</span>' : ''}${j.cash && j.status === 'PAYMENT_PENDING' ? `<br><span class="badge warn" style="margin-top:6px">💵 Paying cash — collect ${inr(j.amount)}</span>` : ''}${j.last_error ? `<div class="errtxt">${esc(j.last_error)}</div>` : ''}</td>
    <td class="muted">${esc(j.settings)}</td><td><div class="actions">${acts.join('')}</div></td></tr>`;
 }
 const ordersTable = rows => `<div class="tablewrap"><table><thead><tr><th>Order</th><th>Pages × copies</th><th>Amount</th><th>Status</th><th>Settings</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="6" class="empty">Nothing here right now. New orders appear automatically.</td></tr>'}</tbody></table></div>`;
@@ -187,9 +187,10 @@ async function vHistory() {
     $('hstats').innerHTML = `<div class="grid g4" style="margin-bottom:18px">${periodCard('Today', s.today, true)}${periodCard('This week', s.week)}${periodCard('This month', s.month)}${periodCard('All time', s.all)}</div>
     <div class="card"><div class="hd"><div><h3>Daily — last 30 days</h3><div class="muted">Hover a bar for the exact value</div></div>${chips('d', metricD)}</div><div id="cd">${barChart(dailyItems(s), metricD, 5)}</div></div>
     <div class="card"><div class="hd"><div><h3>Monthly — last 12 months</h3><div class="muted">Compare month to month</div></div>${chips('m', metricM)}</div><div id="cm">${barChart(monthlyItems(s), metricM, 1)}</div></div>
-    <div class="grid g3"><div class="card"><h3>By printer</h3><div class="muted" style="margin-bottom:6px">Pages printed</div>${hbars(s.by_printer, 'pages')}</div>
+    <div class="grid g4"><div class="card"><h3>By printer</h3><div class="muted" style="margin-bottom:6px">Pages printed</div>${hbars(s.by_printer, 'pages')}</div>
       <div class="card"><h3>Colour vs black &amp; white</h3><div class="muted">Pages printed</div>${splitBar(s.by_color.color, s.by_color.bw, 'Colour', 'B&W')}</div>
-      <div class="card"><h3>One-sided vs two-sided</h3><div class="muted">Pages printed</div>${splitBar(s.by_sides.one, s.by_sides.two, 'One side', 'Both sides')}</div></div>`;
+      <div class="card"><h3>One-sided vs two-sided</h3><div class="muted">Pages printed</div>${splitBar(s.by_sides.one, s.by_sides.two, 'One side', 'Both sides')}</div>
+      <div class="card"><h3>UPI vs cash</h3><div class="muted">Money received</div>${splitBar(s.by_method.upi, s.by_method.cash, 'UPI ₹', 'Cash ₹')}</div></div>`;
     bindMetric(() => { $('cd').innerHTML = barChart(dailyItems(s), metricD, 5); $('cm').innerHTML = barChart(monthlyItems(s), metricM, 1); });
   };
   draw(); loadHist();
@@ -201,10 +202,10 @@ async function loadHist() {
     const pages = Math.max(1, Math.ceil(r.total / r.per));
     $('csvlink').href = '/api/admin/history.csv?' + hq();
     $('hsum').innerHTML = `<span><b>${num(r.summary.printed)}</b> printed</span><span><b>${num(r.summary.pages)}</b> pages</span><span><b>${inr(r.summary.revenue)}</b> earned</span><span><b>${num(r.summary.rejected)}</b> rejected</span>`;
-    $('hbody').innerHTML = `<div class="tablewrap"><table><thead><tr><th>Time</th><th>Order</th><th>Printer</th><th>Pages × copies</th><th>Amount</th><th>Options</th><th>Result</th></tr></thead><tbody>${r.rows.map(h => `<tr>
-      <td class="muted">${stamp(h.at)}</td><td><b class="mono">#${esc(h.id)}</b><br><span class="muted">${esc(h.file_type)}</span></td><td>${esc(h.printer || '—')}</td><td>${h.pages} × ${h.copies}</td><td>${inr(h.amount)}</td>
+    $('hbody').innerHTML = `<div class="tablewrap"><table><thead><tr><th>Time</th><th>Order</th><th>Printer</th><th>Pages × copies</th><th>Amount</th><th>Paid by</th><th>Options</th><th>Result</th></tr></thead><tbody>${r.rows.map(h => `<tr>
+      <td class="muted">${stamp(h.at)}</td><td><b class="mono">#${esc(h.id)}</b><br><span class="muted">${esc(h.file_type)}</span></td><td>${esc(h.printer || '—')}</td><td>${h.pages} × ${h.copies}</td><td>${inr(h.amount)}</td><td>${h.method === 'cash' ? '💵 Cash' : 'UPI'}</td>
       <td class="muted">${h.sides === 'two' ? 'Both sides' : 'One side'} · ${h.color === 'bw' ? 'B&W' : 'Colour'}</td><td>${badge(h.result)}${h.note ? `<div class="errtxt" style="color:var(--stone)">${esc(h.note)}</div>` : ''}</td></tr>`).join('')
-      || '<tr><td colspan="7" class="empty">No finished orders match these filters.</td></tr>'}</tbody></table></div>
+      || '<tr><td colspan="8" class="empty">No finished orders match these filters.</td></tr>'}</tbody></table></div>
       <div class="pager"><span>${num(r.total)} result${r.total === 1 ? '' : 's'} · page ${r.page} of ${pages}</span><span class="actions"><button class="ghost sm" id="pp" ${r.page <= 1 ? 'disabled' : ''}>← Previous</button><button class="ghost sm" id="pn" ${r.page >= pages ? 'disabled' : ''}>Next →</button></span></div>`;
     $('pp').onclick = () => { hs.page--; loadHist(); }; $('pn').onclick = () => { hs.page++; loadHist(); };
   } catch (e) { toast(e.message, 'bad'); }
@@ -294,7 +295,7 @@ async function poll(force) {
     const r = await fetch('/api/admin/orders'); if (r.status === 401) return loggedOut();
     orders = await r.json();
     if (lastPending !== null && orders.pending > lastPending) { beep(); toast(`New order awaiting payment (${orders.pending})`, 'warn'); }
-    if (lastClaims !== null && orders.claims > lastClaims) { beep(); toast('A customer says they have paid — check your UPI app', 'warn'); }
+    if (lastClaims !== null && orders.claims > lastClaims) { beep(); toast('A customer says they have paid or will pay cash — check', 'warn'); }
     lastClaims = orders.claims; lastPending = orders.pending; chrome();
     const busy = document.querySelector('.overlay') || /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName || '');
     if ((view === 'overview' || view === 'orders') && (force || !busy)) routeTo();
