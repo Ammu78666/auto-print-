@@ -160,7 +160,7 @@ def css(p): return _static("css",p)
 def js(p): return _static("js",p)
 def pay_links(j):
     """UPI deep links with the amount pre-filled: the customer only has to enter their UPI PIN."""
-    q=urlencode({"pa":settings["upi_id"],"pn":settings["payee"] or settings["shop"],"am":f'{j["amount"]:.2f}',"cu":"INR","tn":f'PRINT_{j["id"]}'},quote_via=quote)
+    q=urlencode({"pa":settings["upi_id"],"pn":settings["payee"] or settings["shop"],"am":f'{j["amount"]:.2f}',"cu":"INR"},quote_via=quote)
     return {"upi":"upi://pay?"+q,"phonepe":"phonepe://pay?"+q,"gpay":"tez://upi/pay?"+q,"paytm":"paytmmp://pay?"+q,
             # Google Pay: Android intent opens the app directly; iOS uses the gpay:// scheme
             "gpay_android":"intent://pay?"+q+"#Intent;scheme=upi;package=com.google.android.apps.nbu.paisa.user;end",

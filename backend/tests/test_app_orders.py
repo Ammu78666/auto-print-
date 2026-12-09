@@ -54,7 +54,7 @@ class OrderTests(unittest.TestCase):
         self.assertTrue(pay["phonepe"].startswith("phonepe://pay?"))
         for k in ("upi", "phonepe", "gpay", "paytm"):
             self.assertIn("am=12.00", pay[k]); self.assertIn("cu=INR", pay[k]); self.assertNotIn("+", pay[k])
-        self.assertIn("tn=PRINT_" + r.json["order_id"], pay["upi"])
+        self.assertNotIn("tn=", pay["upi"])   # no transaction note shown in the customer's UPI app
 
     def test_paid_claim_only_flags_never_approves(self):
         oid = self.order({"file": (io.BytesIO(pdf()), "a.pdf")}, copies="1").json["order_id"]
