@@ -32,6 +32,9 @@ try:
         print("\n!!! PRINTER_NAME in .env does not match any printer above. Copy the exact name.\n")
     elif not want:
         print("PRINTER_NAME empty -> using Windows default printer:", win32print.GetDefaultPrinter())
+except ImportError as e:
+    # Stop here: otherwise the agent would take paid orders and fail every one of them.
+    sys.exit("\n!!! The printing module is missing (%s).\n    Run this once in this folder, then start the agent again:\n\n        python -m pip install -r requirements.txt\n" % e)
 except Exception as e:
     print("!!! Windows printing not available (run this on the Windows PC with pywin32):", e)
 try:
