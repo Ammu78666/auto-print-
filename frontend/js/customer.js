@@ -16,13 +16,14 @@ function applyPrinter(){const p=curPrinter();
  document.querySelectorAll('.seg label').forEach(l=>{l.style.opacity=l.querySelector('input').disabled?.4:''});updateEstimate()}
 document.querySelectorAll('input[name=color]').forEach(r=>r.addEventListener('change',updateEstimate));
 function updateEstimate(){const el=$('estimate');if(!el)return;const copies=Math.max(1,Math.min(10,parseInt($('copies').value)||1)),PRICE=unit();
- if(pdfFile){el.innerHTML=`${inr(PRICE)} per page × ${copies} cop${copies>1?'ies':'y'} — the exact total is shown when you continue.`;return}
+ if(pdfFile){el.innerHTML=`${inr(PRICE)} per page × ${copies} cop${copies>1?'ies':'y'} · total shown on the next step`;return}
  if(!photos.length){el.textContent='Add a document or photos to see your price.';return}
  const pages=$('layout').value==='collage'?Math.ceil(photos.length/MAX_PER_PAGE):photos.length;
  el.innerHTML=`${pages} page${pages>1?'s':''} × ${copies} cop${copies>1?'ies':'y'} × ${inr(PRICE)} = <b>${inr(pages*copies*PRICE)}</b>`}
 const val=n=>document.querySelector(`input[name=${n}]:checked`).value;
 document.querySelectorAll('input[name=sides]').forEach(r=>r.onchange=()=>{$('sidesHint').textContent=val('sides')==='two'?'Prints on both sides of the paper — uses half the sheets.':'Prints on the front of each sheet only.'});
 $('copies').oninput=updateEstimate;setupPrinters();
+const setCopies=d=>{$('copies').value=Math.max(1,Math.min(10,(parseInt($('copies').value)||1)+d));updateEstimate()};$('cMinus').onclick=()=>setCopies(-1);$('cPlus').onclick=()=>setCopies(1);
 function render(){renderPhotos();renderPdf();updateEstimate()}
 function fmtSize(b){return b>1048576?(b/1048576).toFixed(1)+' MB':Math.max(1,Math.round(b/1024))+' KB'}
 function renderPdf(){const box=$('pdfBox');box.innerHTML='';$('layoutPanel').hidden=!!pdfFile;if(!pdfFile){return}
@@ -130,7 +131,7 @@ $('submit').onclick=async()=>{const status=$('status'),btn=$('submit');
   const csrf=(await csrfP).csrf;
   const {ok,json:j}=await upload('/api/orders',fd,csrf,p=>{status.textContent=p<100?`Uploading… ${p}%`:'Checking your document…'});
   if(!ok)throw Error(j.error||'Could not create order.');
-  showOrder(j);status.textContent='Order created. Pay now — your print starts as soon as the shop confirms.';
+  showOrder(j);status.textContent='';
  }catch(e){status.textContent=e.message}finally{btn.disabled=false}};
 
 /* ---------- payment: open PhonePe / any UPI app with the amount pre-filled ---------- */
@@ -146,8 +147,8 @@ function showOrder(j){orderId=j.order_id;payTapped=false;
   <div id="paybox"><div class="seg paytabs" role="tablist"><label><input type="radio" name="paym" value="upi" checked><span>💳 Pay with UPI</span></label><label><input type="radio" name="paym" value="cash"><span>💵 Pay cash</span></label></div>
    <div id="upiPane">
     ${IS_MOBILE?`<a class="btn full paybtn gpay" id="payGpay" href="${gp}">Pay ${amt} with GPay</a>
-     <a class="btn secondary full paybtn" id="payOther" href="${j.pay.upi}">Other UPI apps (PhonePe, Paytm…)</a>
-     <p class="hint">The amount is filled in for you — just enter your UPI PIN.</p><p class="hint warnhint" id="payHelp" hidden>Google Pay did not open? Tap “Other UPI apps” (it lets you pick any installed app), or scan the QR code below.</p>${INAPP?`<p class="hint warnhint">You opened this page inside another app (WhatsApp, Instagram, Facebook…). Payment apps often cannot open from here. Tap ⋮ and choose “Open in Chrome” for best results.</p>`:''}`
+     <a class="btn secondary full paybtn" id="payOther" href="${j.pay.upi}">Other UPI apps</a>
+     <p class="hint">Amount is filled in — just enter your UPI PIN.</p><p class="hint warnhint" id="payHelp" hidden>Google Pay did not open? Tap “Other UPI apps” (it lets you pick any installed app), or scan the QR code below.</p>${INAPP?`<p class="hint warnhint">You opened this page inside another app (WhatsApp, Instagram, Facebook…). Payment apps often cannot open from here. Tap ⋮ and choose “Open in Chrome” for best results.</p>`:''}`
      :`<p class="hint">Scan this QR with Google Pay, PhonePe, Paytm or any UPI app. The amount is filled in — just enter your UPI PIN.</p>`}
     <details class="qrwrap" ${IS_MOBILE?'':'open'}><summary>${IS_MOBILE?'Show QR code':'UPI QR code'}</summary><img class="qr" id="qrimg" src="/api/orders/${j.order_id}/qr" alt="UPI payment QR"><p>UPI ID: <b>${j.upi_id}</b></p></details>
     <p class="hint">Payment failed or “bank limit” error? Try another UPI app or bank account, or tap <b>Pay cash</b> above and pay at the counter.</p><button class="btn secondary full" id="paidBtn">I’ve paid</button></div>
@@ -155,7 +156,7 @@ function showOrder(j){orderId=j.order_id;payTapped=false;
     <button class="btn full" id="cashBtn">I’ll pay cash at the counter</button></div>
   </div></div>
   <ol class="steps" id="steps"><li>Pay</li><li>Verified</li><li>Printing</li><li>Ready</li></ol>
-  <p class="orderstate" id="orderState">Waiting for payment…</p><p class="muted">The shop verifies your payment, then your print starts automatically.</p>`;
+  <p class="orderstate" id="orderState">Waiting for payment…</p><p class="muted">Your print starts automatically once the shop confirms.</p><button class="newbtn" id="newOrder">Start a new order</button>`;
  const tap=()=>{payTapped=true;setTimeout(()=>{if(document.visibilityState==='visible'&&$('payHelp')){$('payHelp').hidden=false;$('payOther')&&$('payOther').classList.remove('secondary');const q=document.querySelector('.qrwrap');if(q)q.open=true}},2200)};
  ['payGpay','payOther'].forEach(id=>$(id)&&($(id).onclick=tap));
  document.querySelectorAll('input[name=paym]').forEach(r=>r.onchange=()=>{const cash=r.value==='cash'&&r.checked;if(!r.checked)return;$('upiPane').hidden=cash;$('cashPane').hidden=!cash});
@@ -164,7 +165,7 @@ function showOrder(j){orderId=j.order_id;payTapped=false;
    if(!r.ok)throw Error();b.textContent=done}catch(e){b.disabled=false;b.textContent='Could not send — tap to retry'}};
  $('paidBtn').onclick=()=>send('paid',$('paidBtn'),'Sent ✓ — waiting for the shop to confirm');
  $('cashBtn').onclick=()=>send('cash',$('cashBtn'),'Noted ✓ — please pay at the counter');
- trackOrder(j.order_id);$('result').scrollIntoView({behavior:'smooth',block:'start'})}
+ $('newOrder').onclick=()=>location.reload();trackOrder(j.order_id);$('result').scrollIntoView({behavior:'smooth',block:'start'})}
 document.addEventListener('visibilitychange',()=>{ // back from the UPI app: nudge the customer
  if(document.visibilityState==='visible'&&payTapped&&$('paidBtn')&&!$('paidBtn').disabled){$('paidBtn').textContent='Done paying? Tap “I’ve paid”';$('paidBtn').classList.remove('secondary')}});
 

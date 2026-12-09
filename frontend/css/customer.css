@@ -134,3 +134,24 @@ footer b{display:block;color:#fff;font-size:19px;font-weight:600;margin-bottom:8
 .cashbox .cashicon{font-size:40px}.cashbox p{margin:8px 0 0}
 #upiPane,#cashPane{display:flex;flex-direction:column;gap:10px}
 #upiPane[hidden],#cashPane[hidden]{display:none}
+
+/* ---- v4 UX polish ---- */
+.flow{display:flex;gap:8px;list-style:none;padding:0;margin:0 0 18px}
+.flow li{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--stone);background:var(--paper);border:1px solid var(--mist);border-radius:999px;padding:5px 12px 5px 6px}
+.flow li i{font-style:normal;width:22px;height:22px;border-radius:50%;background:var(--mist);color:var(--ink);display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:600}
+.flow li.now{color:var(--ink);border-color:var(--ink)}.flow li.now i{background:var(--wine);color:#fff}
+.stepper{display:flex;align-items:stretch;border:1px solid var(--mist);border-radius:var(--r-sm);background:var(--paper);overflow:hidden;max-width:220px;margin-top:6px}
+.stepper button{width:54px;border:0;background:var(--parchment);font-size:24px;color:var(--ink);cursor:pointer;min-height:48px}
+.stepper button:active{background:var(--mist)}
+.stepper input{border:0;text-align:center;font-size:18px;font-weight:600;min-width:0;flex:1;margin:0;-moz-appearance:textfield}
+.stepper input::-webkit-outer-spin-button,.stepper input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.checkout{position:sticky;bottom:0;z-index:5;background:var(--paper);margin:16px -24px -8px;padding:14px 24px 16px;border-top:1px solid var(--mist);box-shadow:0 -8px 20px rgba(41,40,39,.06);border-radius:0 0 var(--r-card) var(--r-card)}
+.checkout .estimate{background:none;padding:0 0 10px;font-size:15px}
+.checkout .muted:empty{display:none}
+.checkout #status{margin:8px 0 0}
+#result:not(:empty){padding-top:18px}
+.newbtn{background:none;border:0;color:var(--violet);cursor:pointer;font-size:14px;padding:12px 0 0;text-align:center;width:100%}
+@media(max-width:520px){h1{font-size:34px;line-height:1.1}.hero{padding-top:18px}}
+#paybox .btn.secondary{background:var(--paper);color:var(--ink);border:1.5px solid var(--mist);border-radius:var(--r-btn)}
+#paybox .btn.secondary:hover{border-color:var(--ink);opacity:1}
+#paybox #paidBtn{margin-top:4px}

@@ -142,7 +142,7 @@ def render_page(name):
     cfg=public_config()
     name_html=_esc(settings["shop"])
     html=(html.replace("{{V}}",ASSET_V).replace("{{SHOP}}",name_html).replace("{{TAGLINE}}",_esc(settings["tagline"]))
-              .replace("{{NOTICE}}",_esc(settings["notice"] or settings["tagline"]))
+              .replace("{{BANNER}}",('<div class="banner">%s</div>'%_esc(settings["notice"])) if settings["notice"] else "")
               .replace("{{CONFIG}}",json.dumps(cfg).replace("<","\\u003c").replace(">","\\u003e").replace("&","\\u0026")))
     r=Response(html,mimetype="text/html"); return r
 @app.get("/")
