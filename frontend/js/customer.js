@@ -136,6 +136,7 @@ $('submit').onclick=async()=>{const status=$('status'),btn=$('submit');
 /* ---------- payment: open PhonePe / any UPI app with the amount pre-filled ---------- */
 const IS_MOBILE=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 let orderId=null,payTapped=false;
+const INAPP=/FBAN|FBAV|Instagram|WhatsApp|Line\/|Snapchat|MiuiBrowser.*\bWebView|; wv\)/i.test(navigator.userAgent);
 const IS_IOS=/iPhone|iPad|iPod/i.test(navigator.userAgent);
 function showOrder(j){orderId=j.order_id;payTapped=false;
  const opt=`${j.pages} page(s) × ${j.copies} cop${j.copies>1?'ies':'y'} · ${j.sides==='two'?'both sides':'one side'} · ${j.color==='bw'?'black &amp; white':'colour'}`;
@@ -146,7 +147,7 @@ function showOrder(j){orderId=j.order_id;payTapped=false;
    <div id="upiPane">
     ${IS_MOBILE?`<a class="btn full paybtn gpay" id="payGpay" href="${gp}">Pay ${amt} with GPay</a>
      <a class="btn secondary full paybtn" id="payOther" href="${j.pay.upi}">Other UPI apps (PhonePe, Paytm…)</a>
-     <p class="hint">The amount is filled in for you — just enter your UPI PIN.</p><p class="hint warnhint" id="payHelp" hidden>App did not open? Tap “Other UPI apps”, or scan the QR code below from another phone.</p>`
+     <p class="hint">The amount is filled in for you — just enter your UPI PIN.</p><p class="hint warnhint" id="payHelp" hidden>Google Pay did not open? Tap “Other UPI apps” (it lets you pick any installed app), or scan the QR code below.</p>${INAPP?`<p class="hint warnhint">You opened this page inside another app (WhatsApp, Instagram, Facebook…). Payment apps often cannot open from here. Tap ⋮ and choose “Open in Chrome” for best results.</p>`:''}`
      :`<p class="hint">Scan this QR with Google Pay, PhonePe, Paytm or any UPI app. The amount is filled in — just enter your UPI PIN.</p>`}
     <details class="qrwrap" ${IS_MOBILE?'':'open'}><summary>${IS_MOBILE?'Show QR code':'UPI QR code'}</summary><img class="qr" id="qrimg" src="/api/orders/${j.order_id}/qr" alt="UPI payment QR"><p>UPI ID: <b>${j.upi_id}</b></p></details>
     <button class="btn secondary full" id="paidBtn">I’ve paid</button></div>
@@ -155,7 +156,7 @@ function showOrder(j){orderId=j.order_id;payTapped=false;
   </div></div>
   <ol class="steps" id="steps"><li>Pay</li><li>Verified</li><li>Printing</li><li>Ready</li></ol>
   <p class="orderstate" id="orderState">Waiting for payment…</p><p class="muted">The shop verifies your payment, then your print starts automatically.</p>`;
- const tap=()=>{payTapped=true;setTimeout(()=>{if(document.visibilityState==='visible'&&$('payHelp'))$('payHelp').hidden=false},2500)};
+ const tap=()=>{payTapped=true;setTimeout(()=>{if(document.visibilityState==='visible'&&$('payHelp')){$('payHelp').hidden=false;$('payOther')&&$('payOther').classList.remove('secondary');const q=document.querySelector('.qrwrap');if(q)q.open=true}},2200)};
  ['payGpay','payOther'].forEach(id=>$(id)&&($(id).onclick=tap));
  document.querySelectorAll('input[name=paym]').forEach(r=>r.onchange=()=>{const cash=r.value==='cash'&&r.checked;if(!r.checked)return;$('upiPane').hidden=cash;$('cashPane').hidden=!cash});
  const send=async(path,b,done)=>{b.disabled=true;

@@ -163,7 +163,7 @@ def pay_links(j):
     q=urlencode({"pa":settings["upi_id"],"pn":settings["payee"] or settings["shop"],"am":f'{j["amount"]:.2f}',"cu":"INR","tn":f'PRINT_{j["id"]}'},quote_via=quote)
     return {"upi":"upi://pay?"+q,"phonepe":"phonepe://pay?"+q,"gpay":"tez://upi/pay?"+q,"paytm":"paytmmp://pay?"+q,
             # Google Pay: Android intent opens the app directly; iOS uses the gpay:// scheme
-            "gpay_android":"intent://upi/pay?"+q+"#Intent;scheme=upi;package=com.google.android.apps.nbu.paisa.user;end",
+            "gpay_android":"intent://pay?"+q+"#Intent;scheme=upi;package=com.google.android.apps.nbu.paisa.user;end",
             "gpay_ios":"gpay://upi/pay?"+q}
 @app.get("/api/config")
 def api_config(): return jsonify(public_config())
