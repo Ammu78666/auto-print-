@@ -48,11 +48,15 @@ try:   # tell the admin panel which printers this PC has, so they can be picked 
 except Exception:
     pass
 print("Waiting for paid orders (approve payment in /admin)...")
+waking = False
 while True:
     t0 = time.time()
     try:
         # long-poll: the server holds this request open until a paid job is queued -> prints start instantly
         job = json.loads(call("/agent/next?wait=25"))
+        if waking:
+            print("Server is back. Waiting for paid orders...")
+            waking = False
         if job.get("id"):
             oid = job["id"]
             print("Printing order", oid, "copies", job["copies"], job.get("sides", "one") + "-sided", job.get("color", "color"), "->", job.get("printer") or "default printer")
@@ -66,9 +70,19 @@ while True:
                 print("FAILED", oid, e)
                 call("/agent/job/%s/done" % oid, {"ok": False, "error": str(e)})
             continue
+    except urllib.error.HTTPError as e:
+        if e.code in (502, 503, 504):      # Render is waking up / restarting: normal, just retry quietly
+            if not waking:
+                print("Server is waking up… reconnecting automatically.")
+            waking = True
+        else:
+            print("agent error:", e)
+        time.sleep(4)
+        continue
     except Exception as e:
         print("agent error:", e)
         time.sleep(3)
         continue
+    waking = False
     if time.time() - t0 < 1:   # server answered immediately with no job (older server?): don't spin
         time.sleep(2)
