@@ -1,8 +1,9 @@
-import io, os, json, secrets, threading, time, logging, hmac
+import io, os, json, re, csv, secrets, threading, time, logging, hmac, hashlib, urllib.request
 from functools import wraps
 from urllib.parse import urlencode, quote
 from datetime import datetime
-from flask import Flask, request, jsonify, session, send_file, abort, send_from_directory
+from flask import Flask, request, jsonify, session, send_file, abort, send_from_directory, Response
+from store import Store
 import fitz
 import qrcode
 from PIL import Image
@@ -32,38 +33,53 @@ app.config.update(
     SESSION_COOKIE_SECURE=env("COOKIE_SECURE","0") == "1",
     PERMANENT_SESSION_LIFETIME=3600,
 )
-UPI_ID=env("UPI_ID","9346808926-7@ybl")
-SHOP_NAME=env("SHOP_NAME","My Print Shop")
+ENV_UPI=env("UPI_ID","9346808926-7@ybl")
 ADMIN_PIN=env("ADMIN_PIN","")
-PRICE_PER_PAGE=float(env("PRICE_PER_PAGE","2"))
+ENV_PRICE=float(env("PRICE_PER_PAGE","2"))
 AGENT_TOKEN=env("AGENT_TOKEN","")
 MAX_PAGES=int(env("MAX_PAGES","100"))
 JOB_TTL=int(env("JOB_TTL_SECONDS","3600"))              # unpaid orders
 PAID_JOB_TTL=int(env("PAID_JOB_TTL_SECONDS","86400"))   # paid orders wait longer for the print agent
-HISTORY_FILE=env("HISTORY_FILE",os.path.join(ROOT,"data","history.json"))
 def expired(j,now): return now-j["created"]>(PAID_JOB_TTL if j["payment"]=="VERIFIED_BY_OWNER" else JOB_TTL)
 jobs={}; lock=threading.RLock(); queue_cv=threading.Condition(lock); attempts={}; last_agent_poll=[0.0]
-history=[]   # finished orders (metadata only, never document data)
 TZ_MIN=int(env("TZ_OFFSET_MINUTES","330"))   # shop timezone (default IST)
 def local_day(ts): return int((ts+TZ_MIN*60)//86400)
-def _load_history():
+
+# ---- durable storage: settings, printers, history (SQLite file, or PostgreSQL via DATABASE_URL) ----
+store=Store(env("DB_FILE",os.path.join(ROOT,"data","app.db")),env("DATABASE_URL",""))
+DEFAULT_SETTINGS={"shop":env("SHOP_NAME","My Print Shop"),"tagline":"Upload · Pay · Print","notice":"","upi_id":ENV_UPI,"payee":"",
+                  "price_bw":ENV_PRICE,"price_color":ENV_PRICE}
+settings=dict(DEFAULT_SETTINGS); settings.update(store.kv_get("settings",{}) or {})
+DEFAULT_PRINTER={"id":"p1","label":"Main printer","windows_name":"","color":True,"duplex":True,"price_bw":None,"price_color":None,"enabled":True}
+printers=store.kv_get("printers") or [dict(DEFAULT_PRINTER)]
+detected_printers=[]          # names reported by the print agent, shown as suggestions in the admin panel
+history=store.history_load()  # newest first; finished orders (metadata only, never document data)
+hist_ids={x["id"] for x in history}
+def _import_old_history():
+    """One-time import of the old history.json (v1 stored only the latest 500)."""
+    old=env("HISTORY_FILE",os.path.join(ROOT,"data","history.json"))
+    if history or not os.path.exists(old): return
     try:
-        with open(HISTORY_FILE,encoding="utf-8") as f: history.extend(json.load(f)[:500])
+        with open(old,encoding="utf-8") as f: rows=json.load(f)
+        for x in reversed(rows): store.history_add(x)
+        store.flush(); history.extend(rows); hist_ids.update(x["id"] for x in rows)
     except Exception: pass
-def _save_history():
-    try:
-        os.makedirs(os.path.dirname(HISTORY_FILE),exist_ok=True)
-        tmp=HISTORY_FILE+".tmp"
-        with open(tmp,"w",encoding="utf-8") as f: json.dump(history[:500],f)
-        os.replace(tmp,HISTORY_FILE)
-    except Exception: pass   # read-only disk: history stays in memory
-_load_history()
+_import_old_history()
+def shop(): return settings["shop"]
+def price_for(pr,color):
+    k="price_color" if color=="color" else "price_bw"
+    v=pr.get(k)
+    return float(v if v is not None else settings[k])
+def get_printer(pid=None, enabled_only=True):
+    for p in printers:
+        if (pid is None or p["id"]==pid) and (p["enabled"] or not enabled_only): return p
+    return None
 def log_history(j,result,note=""):
+    row={"id":j["id"],"pages":j["pages"],"copies":j["copies"],"amount":j["amount"],"file_type":j["file_type"],
+         "sides":j.get("sides","one"),"color":j.get("color","color"),"printer":j.get("printer_label",""),"result":result,"note":note,"at":time.time()}
     with lock:
-        history.insert(0,{"id":j["id"],"pages":j["pages"],"copies":j["copies"],"amount":j["amount"],"file_type":j["file_type"],
-            "sides":j.get("sides","one"),"color":j.get("color","color"),"result":result,"note":note,"at":time.time()})
-        del history[500:]
-        _save_history()
+        history.insert(0,row); hist_ids.add(row["id"])
+    store.history_add(row)
 logging.getLogger("werkzeug").setLevel(logging.ERROR)
 
 def csrf_token():
@@ -85,7 +101,7 @@ def protect():
 @app.after_request
 def headers(r):
     if request.path.startswith(("/css/","/js/")) and r.status_code in (200,304):
-        r.headers["Cache-Control"]="no-cache"            # revalidate via ETag -> instant 304 when unchanged
+        if request.args.get("v")!=ASSET_V: r.headers["Cache-Control"]="no-cache"   # unversioned: revalidate via ETag
     else:
         r.headers["Cache-Control"]="no-store, no-cache, must-revalidate, max-age=0"
         r.headers["Pragma"]="no-cache"
@@ -107,20 +123,47 @@ def admin_required(fn):
         return fn(*a,**kw)
     return wrapped
 
+def _asset_version():
+    h=hashlib.md5()
+    for sub in ("css","js"):
+        d=os.path.join(FRONTEND,sub)
+        for n in sorted(os.listdir(d)):
+            with open(os.path.join(d,n),"rb") as f: h.update(f.read())
+    return h.hexdigest()[:10]
+ASSET_V=_asset_version()
+def public_config():
+    return {"shop":settings["shop"],"tagline":settings["tagline"],"notice":settings["notice"],"max_pages":MAX_PAGES,
+            "price":settings["price_bw"],"price_bw":settings["price_bw"],"price_color":settings["price_color"],
+            "printers":[{"id":p["id"],"label":p["label"],"color":p["color"],"duplex":p["duplex"],
+                         "price_bw":price_for(p,"bw"),"price_color":price_for(p,"color")} for p in printers if p["enabled"]]}
+def _esc(t): return str(t).replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace('"',"&quot;")
+def render_page(name):
+    with open(os.path.join(FRONTEND,name),encoding="utf-8") as f: html=f.read()
+    cfg=public_config()
+    name_html=_esc(settings["shop"])
+    html=(html.replace("{{V}}",ASSET_V).replace("{{SHOP}}",name_html).replace("{{TAGLINE}}",_esc(settings["tagline"]))
+              .replace("{{NOTICE}}",_esc(settings["notice"] or settings["tagline"]))
+              .replace("{{CONFIG}}",json.dumps(cfg).replace("<","\\u003c").replace(">","\\u003e").replace("&","\\u0026")))
+    r=Response(html,mimetype="text/html"); return r
 @app.get("/")
-def home(): return send_from_directory(FRONTEND,"index.html")
+def home(): return render_page("index.html")
 @app.get("/admin")
-def admin_page(): return send_from_directory(FRONTEND,"admin.html")
+def admin_page(): return render_page("admin.html")
+def _static(sub,p):
+    r=send_from_directory(os.path.join(FRONTEND,sub),p)
+    if request.args.get("v")==ASSET_V:   # versioned URL: the file can never change under this name
+        r.headers["Cache-Control"]="public, max-age=31536000, immutable"
+    return r
 @app.get("/css/<path:p>")
-def css(p): return send_from_directory(os.path.join(FRONTEND,"css"),p)
+def css(p): return _static("css",p)
 @app.get("/js/<path:p>")
-def js(p): return send_from_directory(os.path.join(FRONTEND,"js"),p)
+def js(p): return _static("js",p)
 def pay_links(j):
     """UPI deep links with the amount pre-filled: the customer only has to enter their UPI PIN."""
-    q=urlencode({"pa":UPI_ID,"pn":SHOP_NAME,"am":f'{j["amount"]:.2f}',"cu":"INR","tn":f'PRINT_{j["id"]}'},quote_via=quote)
+    q=urlencode({"pa":settings["upi_id"],"pn":settings["payee"] or settings["shop"],"am":f'{j["amount"]:.2f}',"cu":"INR","tn":f'PRINT_{j["id"]}'},quote_via=quote)
     return {"upi":"upi://pay?"+q,"phonepe":"phonepe://pay?"+q,"gpay":"tez://upi/pay?"+q,"paytm":"paytmmp://pay?"+q}
 @app.get("/api/config")
-def api_config(): return jsonify(price=PRICE_PER_PAGE,shop=SHOP_NAME,max_pages=MAX_PAGES)
+def api_config(): return jsonify(public_config())
 @app.post("/api/orders")
 def create_order():
     if not rate_limit("upload:"+request.remote_addr,5): return jsonify(error="Too many uploads. Please wait a minute."),429
@@ -174,13 +217,17 @@ def create_order():
         return jsonify(error=str(e) if isinstance(e,ValueError) else "Invalid, damaged, encrypted or unsupported document."),400
     sides=request.form.get("sides","one"); color=request.form.get("color","color")
     if sides not in ("one","two") or color not in ("color","bw"): return jsonify(error="Invalid print options."),400
+    with lock: pr=dict(get_printer(request.form.get("printer") or None) or get_printer() or {})
+    if not pr: return jsonify(error="No printer is available right now. Please ask the shop."),503
+    if color=="color" and not pr["color"]: return jsonify(error="%s prints black & white only."%pr["label"]),400
+    if sides=="two" and not pr["duplex"]: return jsonify(error="%s cannot print on both sides."%pr["label"]),400
     try: copies=int(request.form.get("copies","1"))
     except ValueError: copies=0
     if not 1<=copies<=10: return jsonify(error="Copies must be between 1 and 10."),400
-    oid=secrets.token_hex(4).upper(); amount=round(pages*copies*PRICE_PER_PAGE,2)
-    with lock: job=jobs[oid]={"id":oid,"data":raw,"pages":pages,"copies":copies,"amount":amount,"status":"PAYMENT_PENDING","payment":"UNVERIFIED","created":time.time(),"file_type":file_type,"sides":sides,"color":color,
-      "settings":"A4 %s · %s · %s"%(request.form.get("orientation","auto") if request.form.get("orientation") in ("portrait","landscape") else "auto","two-sided" if sides=="two" else "one-sided","black & white" if color=="bw" else "colour")}
-    return jsonify(order_id=oid,pages=pages,copies=copies,amount=amount,upi_id=UPI_ID,sides=sides,color=color,pay=pay_links(job))
+    oid=secrets.token_hex(4).upper(); amount=round(pages*copies*price_for(pr,color),2)
+    with lock: job=jobs[oid]={"id":oid,"data":raw,"pages":pages,"copies":copies,"amount":amount,"status":"PAYMENT_PENDING","payment":"UNVERIFIED","created":time.time(),"file_type":file_type,"sides":sides,"color":color,"printer":pr["id"],"printer_label":pr["label"],"printer_name":pr["windows_name"],
+      "settings":"A4 %s · %s · %s · %s"%(request.form.get("orientation","auto") if request.form.get("orientation") in ("portrait","landscape") else "auto","two-sided" if sides=="two" else "one-sided","black & white" if color=="bw" else "colour",pr["label"])}
+    return jsonify(order_id=oid,pages=pages,copies=copies,amount=amount,upi_id=settings["upi_id"],printer=pr["label"],sides=sides,color=color,pay=pay_links(job))
 @app.post("/api/orders/<oid>/paid")
 def order_paid(oid):
     """Customer taps 'I've paid'. This only alerts the owner; the owner still verifies the credit and approves."""
@@ -197,7 +244,7 @@ def order_status(oid):
     with lock:
         j=jobs.get(oid)
         if j: return jsonify(status={"PAYMENT_PENDING":"WAITING_PAYMENT","QUEUED":"QUEUED","APPROVED":"QUEUED","PRINTING":"PRINTING","PRINT_ERROR":"QUEUED"}.get(j["status"],"QUEUED"))
-        h=next((x for x in history if x["id"]==oid),None)
+        h=next((x for x in history[:200] if x["id"]==oid),None) if oid in hist_ids else None
     if h: return jsonify(status="PRINTED" if h["result"]=="PRINTED" else "REJECTED")
     return jsonify(status="EXPIRED")
 @app.get("/api/orders/<oid>/qr")
@@ -207,20 +254,152 @@ def qr(oid):
     uri=pay_links(j)["upi"]
     im=qrcode.make(uri); b=io.BytesIO(); im.save(b,format="PNG"); b.seek(0)
     return send_file(b,mimetype="image/png",max_age=0)
+def _sum(rows):
+    pr=[x for x in rows if x["result"]=="PRINTED"]
+    return {"printed":len(pr),"pages":sum(x["pages"]*x["copies"] for x in pr),"revenue":round(sum(x["amount"] for x in pr),2),
+            "rejected":sum(x["result"]=="REJECTED" for x in rows)}
 def _today_stats():
     d=local_day(time.time())
-    with lock: h=[x for x in history if local_day(x["at"])==d]
-    pr=[x for x in h if x["result"]=="PRINTED"]
-    return {"printed":len(pr),"pages":sum(x["pages"]*x["copies"] for x in pr),"revenue":round(sum(x["amount"] for x in pr),2),"rejected":sum(x["result"]=="REJECTED" for x in h)}
-@app.get("/api/admin/orders")
-def admin_orders():
-    if not session.get("admin"): return jsonify(error="Not signed in"),401
-    with lock: rows=[{k:v for k,v in j.items() if k not in ("data","created","claimed")}|{"age":int(time.time()-j["created"])} for j in jobs.values()]
-    rows.sort(key=lambda x:x["id"],reverse=True)
-    return jsonify(jobs=rows,total=len(rows),pending=sum(x["status"]=="PAYMENT_PENDING" for x in rows),
-      revenue=sum(x["amount"] for x in rows),agent_online=time.time()-last_agent_poll[0]<20,
-      claims=sum(bool(x.get("paid_claim")) and x["status"]=="PAYMENT_PENDING" for x in rows),queued=sum(x["status"]=="QUEUED" for x in rows),printing=sum(x["status"]=="PRINTING" for x in rows),errors=sum(x["status"]=="PRINT_ERROR" for x in rows),
-      today=_today_stats(),history=history[:500],server_time=time.time())
+    with lock: return _sum([x for x in history if local_day(x["at"])==d])
+def _day_str(day): return time.strftime("%Y-%m-%d",time.gmtime(day*86400))
+def _month_str(ts): return time.strftime("%Y-%m",time.gmtime(ts+TZ_MIN*60))
+@app.get("/api/admin/stats")
+@admin_required
+def admin_stats():
+    """Daily / monthly print analytics for the History dashboard."""
+    now=time.time(); today=local_day(now); this_month=_month_str(now)
+    with lock: rows=list(history)
+    by_day={}; by_month={}; by_printer={}
+    for x in rows:
+        by_day.setdefault(local_day(x["at"]),[]).append(x); by_month.setdefault(_month_str(x["at"]),[]).append(x)
+        by_printer.setdefault(x.get("printer") or "Main printer",[]).append(x)
+    daily=[dict(d=_day_str(d),**_sum(by_day.get(d,[]))) for d in range(today-29,today+1)]
+    months=[]; y,m=map(int,this_month.split("-"))
+    for _ in range(12):
+        k="%04d-%02d"%(y,m); months.append(dict(m=k,**_sum(by_month.get(k,[])))); m-=1
+        if m==0: y,m=y-1,12
+    months.reverse()
+    printed=[x for x in rows if x["result"]=="PRINTED"]
+    pg=lambda l:sum(x["pages"]*x["copies"] for x in l)
+    return jsonify(today=_sum(by_day.get(today,[])),yesterday=_sum(by_day.get(today-1,[])),
+        week=_sum([x for d in range(today-6,today+1) for x in by_day.get(d,[])]),
+        month=_sum(by_month.get(this_month,[])),all=_sum(rows),daily=daily,monthly=months,
+        by_printer=[dict(printer=k,**_sum(v)) for k,v in sorted(by_printer.items())],
+        by_color={"color":pg([x for x in printed if x.get("color")=="color"]),"bw":pg([x for x in printed if x.get("color")=="bw"])},
+        by_sides={"one":pg([x for x in printed if x.get("sides")=="one"]),"two":pg([x for x in printed if x.get("sides")=="two"])},
+        storage={"kind":store.kind,"durable":store.durable,"error":store.error})
+def _filter_history():
+    q=(request.args.get("q") or "").strip().upper(); res=request.args.get("result") or ""; pr=request.args.get("printer") or ""
+    col=request.args.get("color") or ""; frm=request.args.get("from") or ""; to=request.args.get("to") or ""
+    def day_of(x): return time.strftime("%Y-%m-%d",time.gmtime(x["at"]+TZ_MIN*60))
+    with lock: rows=list(history)
+    out=[]
+    for x in rows:
+        if q and q not in x["id"]: continue
+        if res and x["result"]!=res: continue
+        if pr and x.get("printer","")!=pr: continue
+        if col and x.get("color")!=col: continue
+        d=day_of(x)
+        if frm and d<frm: continue
+        if to and d>to: continue
+        out.append(x)
+    return out
+@app.get("/api/admin/history")
+@admin_required
+def admin_history():
+    rows=_filter_history()
+    try: page=max(1,int(request.args.get("page","1"))); per=min(100,max(5,int(request.args.get("per","25"))))
+    except ValueError: page,per=1,25
+    return jsonify(rows=rows[(page-1)*per:page*per],total=len(rows),page=page,per=per,summary=_sum(rows))
+@app.get("/api/admin/history.csv")
+@admin_required
+def admin_history_csv():
+    buf=io.StringIO(); w=csv.writer(buf)
+    w.writerow(["Order","Date","Time","Printer","Pages","Copies","Sheets printed","Colour","Sides","Amount (INR)","Result","Note"])
+    for x in _filter_history():
+        t=time.gmtime(x["at"]+TZ_MIN*60)
+        w.writerow([x["id"],time.strftime("%Y-%m-%d",t),time.strftime("%H:%M",t),x.get("printer",""),x["pages"],x["copies"],x["pages"]*x["copies"],
+                    "B&W" if x.get("color")=="bw" else "Colour","Two-sided" if x.get("sides")=="two" else "One-sided",x["amount"],x["result"],x.get("note","")])
+    return Response("\ufeff"+buf.getvalue(),mimetype="text/csv",headers={"Content-Disposition":"attachment; filename=print-history.csv"})
+
+UPI_RE=re.compile(r"^[A-Za-z0-9._\-]{2,64}@[A-Za-z][A-Za-z0-9]{1,30}$")
+def _num(v,lo,hi,what):
+    try: n=round(float(v),2)
+    except (TypeError,ValueError): raise ValueError("%s must be a number."%what)
+    if not lo<=n<=hi: raise ValueError("%s must be between %g and %g."%(what,lo,hi))
+    return n
+@app.get("/api/admin/settings")
+@admin_required
+def get_settings():
+    return jsonify(settings=settings,printers=printers,detected=detected_printers,
+                   storage={"kind":store.kind,"durable":store.durable,"error":store.error},agent_online=time.time()-last_agent_poll[0]<20)
+@app.post("/api/admin/settings")
+@admin_required
+def save_settings():
+    if not rate_limit("settings:"+request.remote_addr,20): return jsonify(error="Slow down."),429
+    b=request.get_json(silent=True) or {}
+    try:
+        new=dict(settings)
+        shop_name=str(b.get("shop",settings["shop"])).strip()
+        if not 1<=len(shop_name)<=40: raise ValueError("Website name must be 1–40 characters.")
+        new["shop"]=shop_name
+        new["tagline"]=str(b.get("tagline",settings["tagline"])).strip()[:80]
+        new["notice"]=str(b.get("notice",settings["notice"])).strip()[:200]
+        new["payee"]=str(b.get("payee",settings["payee"])).strip()[:40]
+        new["price_bw"]=_num(b.get("price_bw",settings["price_bw"]),0.5,1000,"Black & white price")
+        new["price_color"]=_num(b.get("price_color",settings["price_color"]),0.5,1000,"Colour price")
+        upi=str(b.get("upi_id",settings["upi_id"])).strip()
+        if upi!=settings["upi_id"]:
+            if not UPI_RE.match(upi): raise ValueError("That UPI ID looks wrong. It should look like name@bank (for example 9876543210@ybl).")
+            pin=str(b.get("pin",""))
+            if not ADMIN_PIN or not hmac.compare_digest(pin.encode(),ADMIN_PIN.encode()):
+                return jsonify(error="Enter your admin PIN to change the UPI ID."),403
+            new["upi_id"]=upi
+        store.kv_set("settings",new)
+    except ValueError as e: return jsonify(error=str(e)),400
+    except Exception as e:
+        logging.getLogger("app").exception("save failed"); return jsonify(error="Could not save: %s"%str(e)[:120]),500
+    with lock: settings.clear(); settings.update(new)
+    return jsonify(ok=True,settings=settings)
+def _printer_from(b,old=None):
+    label=str(b.get("label","")).strip()
+    if not 1<=len(label)<=30: raise ValueError("Printer name must be 1–30 characters.")
+    def opt(k):
+        v=b.get(k)
+        return None if v in (None,"") else _num(v,0.5,1000,"Price")
+    return {"id":old["id"] if old else "p"+secrets.token_hex(3),"label":label,"windows_name":str(b.get("windows_name","")).strip()[:120],
+            "color":bool(b.get("color",True)),"duplex":bool(b.get("duplex",True)),"price_bw":opt("price_bw"),"price_color":opt("price_color"),
+            "enabled":bool(b.get("enabled",True))}
+def _save_printers(new):
+    if not any(p["enabled"] for p in new): raise ValueError("Keep at least one printer switched on.")
+    store.kv_set("printers",new)
+    with lock: printers[:]=new
+@app.post("/api/admin/printers")
+@admin_required
+def save_printer():
+    b=request.get_json(silent=True) or {}
+    try:
+        with lock: cur=[dict(p) for p in printers]
+        old=next((p for p in cur if p["id"]==b.get("id")),None)
+        if b.get("id") and not old: return jsonify(error="Printer not found."),404
+        if not old and len(cur)>=10: raise ValueError("You can add up to 10 printers.")
+        p=_printer_from(b,old)
+        if any(x["label"].lower()==p["label"].lower() and x["id"]!=p["id"] for x in cur): raise ValueError("Another printer already uses that name.")
+        new=[p if x["id"]==p["id"] else x for x in cur] if old else cur+[p]
+        _save_printers(new)
+    except ValueError as e: return jsonify(error=str(e)),400
+    except Exception as e:
+        logging.getLogger("app").exception("save failed"); return jsonify(error="Could not save: %s"%str(e)[:120]),500
+    return jsonify(ok=True,printers=printers)
+@app.post("/api/admin/printers/<pid>/delete")
+@admin_required
+def delete_printer(pid):
+    try:
+        with lock: new=[dict(p) for p in printers if p["id"]!=pid]
+        if len(new)==len(printers): return jsonify(error="Printer not found."),404
+        _save_printers(new)
+    except ValueError as e: return jsonify(error=str(e)),400
+    return jsonify(ok=True,printers=printers)
 @app.post("/api/admin/login")
 def login():
     if not rate_limit("login:"+request.remote_addr,8): return jsonify(error="Too many login attempts. Wait and retry."),429
@@ -270,6 +449,22 @@ def agent_required(fn):
 def agent_ping():
     """Token / connectivity check (does not claim any job)."""
     last_agent_poll[0]=time.time(); return jsonify(ok=True)
+@app.post("/agent/printers")
+@agent_required
+def agent_printers():
+    """The print agent reports the printers installed on the shop PC (shown as suggestions in the admin panel)."""
+    names=(request.get_json(silent=True) or {}).get("printers") or []
+    detected_printers[:]=[str(n)[:120] for n in names[:50]]
+    return jsonify(ok=True)
+@app.get("/api/admin/orders")
+def admin_orders():
+    if not session.get("admin"): return jsonify(error="Not signed in"),401
+    with lock: rows=[{k:v for k,v in j.items() if k not in ("data","created","claimed")}|{"age":int(time.time()-j["created"])} for j in jobs.values()]
+    rows.sort(key=lambda x:x["id"],reverse=True)
+    return jsonify(jobs=rows,total=len(rows),pending=sum(x["status"]=="PAYMENT_PENDING" for x in rows),
+      revenue=sum(x["amount"] for x in rows),agent_online=time.time()-last_agent_poll[0]<20,
+      claims=sum(bool(x.get("paid_claim")) and x["status"]=="PAYMENT_PENDING" for x in rows),queued=sum(x["status"]=="QUEUED" for x in rows),printing=sum(x["status"]=="PRINTING" for x in rows),errors=sum(x["status"]=="PRINT_ERROR" for x in rows),
+      today=_today_stats(),server_time=time.time(),shop=settings["shop"])
 @app.get("/agent/next")
 @agent_required
 def agent_next():
@@ -285,7 +480,7 @@ def agent_next():
                 stale=j["status"]=="PRINTING" and now-j.get("claimed",0)>180
                 if (j["status"]=="QUEUED" or stale) and j["payment"]=="VERIFIED_BY_OWNER":
                     j["status"]="PRINTING"; j["claimed"]=now
-                    return jsonify(id=j["id"],copies=j["copies"],pages=j["pages"],sides=j.get("sides","one"),color=j.get("color","color"))
+                    return jsonify(id=j["id"],copies=j["copies"],pages=j["pages"],sides=j.get("sides","one"),color=j.get("color","color"),printer=j.get("printer_name",""))
             left=end-now
             if left<=0: return jsonify(id=None)
             queue_cv.wait(min(left,5))
@@ -318,6 +513,16 @@ def cleanup_worker():
                 if expired(j,now):
                     jobs.pop(oid,None)
 
+def keep_awake():
+    """Render's free plan sleeps after ~15 min without visitors; the first visit then waits ~30 s.
+    Pinging our own public URL every 10 minutes keeps the site (and the print queue) awake."""
+    url=env("RENDER_EXTERNAL_URL","").rstrip("/")
+    if not url or env("KEEP_AWAKE","1")!="1": return
+    while True:
+        time.sleep(600)
+        try: urllib.request.urlopen(url+"/health",timeout=15).read()
+        except Exception: pass
 threading.Thread(target=cleanup_worker,daemon=True,name="ram-job-expiry").start()
+threading.Thread(target=keep_awake,daemon=True,name="keep-awake").start()
 if __name__=="__main__":
     app.run(host="127.0.0.1",port=8787,debug=False,threaded=True)

@@ -24,6 +24,7 @@ print("AMANATH print agent running ->", SERVER)
 # ---- startup self-check: shows exactly what is wrong ----
 try:
     import win32print
+    names = []
     names = [p[2] for p in win32print.EnumPrinters(2 | 4)]
     want = os.environ.get("PRINTER_NAME", "")
     print("Printers on this PC:"); [print("   -", n) for n in names]
@@ -39,6 +40,10 @@ except urllib.error.HTTPError as e:
     print("!!! Server says HTTP %s. %s" % (e.code, "AGENT_TOKEN does not match Render's AGENT_TOKEN." if e.code == 401 else ""))
 except Exception as e:
     print("!!! Cannot reach SERVER_URL:", e)
+try:   # tell the admin panel which printers this PC has, so they can be picked from a list
+    call("/agent/printers", {"printers": names})
+except Exception:
+    pass
 print("Waiting for paid orders (approve payment in /admin)...")
 while True:
     t0 = time.time()
@@ -47,10 +52,10 @@ while True:
         job = json.loads(call("/agent/next?wait=25"))
         if job.get("id"):
             oid = job["id"]
-            print("Printing order", oid, "copies", job["copies"], job.get("sides", "one") + "-sided", job.get("color", "color"))
+            print("Printing order", oid, "copies", job["copies"], job.get("sides", "one") + "-sided", job.get("color", "color"), "->", job.get("printer") or "default printer")
             try:
                 pdf = call("/agent/job/%s/pdf" % oid)
-                note = print_pdf_from_memory(pdf, job["copies"], job.get("sides", "one"), job.get("color", "color"))
+                note = print_pdf_from_memory(pdf, job["copies"], job.get("sides", "one"), job.get("color", "color"), job.get("printer", ""))
                 call("/agent/job/%s/done" % oid, {"ok": True, "note": note})
                 if note: print("NOTE:", note)
                 print("Done", oid)

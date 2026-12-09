@@ -59,3 +59,15 @@ print history with filters, totals and CSV export (`HISTORY_FILE` env keeps hist
 - Paid orders wait up to 24 h (`PAID_JOB_TTL_SECONDS`) for the agent; unpaid orders expire after 1 h.
 - Orders live in server memory only; a restart/sleep clears them. Single worker is required.
 - Not hardened for heavy public use; review before taking real customers.
+
+## Admin panel (v3)
+Sign in at `/admin` with `ADMIN_PIN`. Sections: **Overview** (live queue + 30-day chart), **Orders**, **History & reports**
+(daily / monthly prints, pages and revenue, by printer, colour vs B&W, one- vs two-sided, filterable log + CSV export),
+**Printers** (add several printers, set colour/duplex ability and per-printer prices) and **Settings**
+(website name, tagline, banner, UPI ID — PIN required — payee name, default prices).
+Settings made in the panel override the `SHOP_NAME` / `UPI_ID` / `PRICE_PER_PAGE` env vars.
+
+### Keeping data (important on Render free)
+Render's free disk is erased on restart. Create a free database at neon.tech and add its connection string as
+`DATABASE_URL` in Render. Without it the panel shows a "temporary storage" warning. `RENDER_EXTERNAL_URL` is used
+automatically to ping the site every 10 min so it does not fall asleep (`KEEP_AWAKE=0` disables this).

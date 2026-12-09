@@ -1,5 +1,5 @@
 import io, os, sys, time, unittest, tempfile
-os.environ.update(AGENT_TOKEN="tok", ADMIN_PIN="1234", HISTORY_FILE=os.path.join(tempfile.mkdtemp(), "h.json"))
+os.environ.update(AGENT_TOKEN="tok", ADMIN_PIN="1234", DB_FILE=os.path.join(tempfile.mkdtemp(), "t.db"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import fitz
 import app as A

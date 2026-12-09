@@ -25,3 +25,5 @@ services:
         value: My Print Shop
       - key: PRICE_PER_PAGE
         value: "2"
+      - key: DATABASE_URL      # free Postgres (neon.tech) keeps history, printers and settings forever
+        sync: false

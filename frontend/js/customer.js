@@ -4,17 +4,25 @@ function groups(){let a=[];for(let i=0;i<photos.length;i+=MAX_PER_PAGE)a.push(ph
 function defaultRects(n){const slots=[{x:0.05,y:0.04,w:0.43,h:0.44},{x:0.52,y:0.04,w:0.43,h:0.44},{x:0.05,y:0.52,w:0.43,h:0.44},{x:0.52,y:0.52,w:0.43,h:0.44}];return slots.slice(0,n).map(r=>({...r}))}
 function ensureRects(){groups().forEach((g,pi)=>g.forEach((p,i)=>{if(!p.rect)p.rect=defaultRects(g.length)[i]}))}
 function renderPhotos(){ $('photos').innerHTML='';$('empty').hidden=photos.length>0;photos.forEach((p,i)=>{let card=document.createElement('div');card.className='photo';let im=document.createElement('img');im.src=p.url;let row=document.createElement('div');row.className='row';let name=document.createElement('span');name.textContent=`Photo ${i+1}`;let crop=document.createElement('button');crop.className='btn secondary small';crop.textContent='Crop';crop.onclick=()=>openCrop(i);let del=document.createElement('button');del.className='btn danger small';del.textContent='Remove';del.onclick=()=>{URL.revokeObjectURL(p.url);if(p.orig)URL.revokeObjectURL(p.orig.url);photos.splice(i,1);render()};row.append(name,crop,del);card.append(im,row);$('photos').append(card)});let pr=$('preview');pr.innerHTML=photos.length?`<img src="${photos[0].url}" alt="First photo preview">`:'A4 preview';$('layoutHint').textContent=$('layout').value==='separate'?'Each selected photo will be printed on its own A4 page.':'Arrange up to four photos on each A4 page. Drag to move and use the corner handle to resize.';$('arrangeWrap').hidden=$('layout').value!=='collage'||!photos.length;if(!$('arrangeWrap').hidden)renderArrange()}
-let pdfFile=null,PRICE=2;
-fetch('/api/config').then(r=>r.json()).then(c=>{PRICE=c.price;updateEstimate()}).catch(()=>{});
-const inr=n=>'₹'+Number(n).toFixed(2);
-function updateEstimate(){const el=$('estimate');if(!el)return;const copies=Math.max(1,Math.min(10,parseInt($('copies').value)||1));
+let pdfFile=null,CFG=window.__CFG||{printers:[],price_bw:2,price_color:2};
+const inr=n=>'₹'+Number(n).toFixed(2).replace(/\.00$/,'');
+const curPrinter=()=>(CFG.printers||[]).find(p=>p.id===($('printer')||{}).value)||(CFG.printers||[])[0]||{color:true,duplex:true,price_bw:CFG.price_bw,price_color:CFG.price_color};
+const unit=()=>{const p=curPrinter();return document.querySelector('input[name=color]:checked')?.value==='bw'?p.price_bw:p.price_color};
+function setupPrinters(){const ps=CFG.printers||[],sel=$('printer');if(!sel)return;
+ sel.innerHTML=ps.map(p=>`<option value="${p.id}">${p.label.replace(/</g,'&lt;')}</option>`).join('');$('printerField').hidden=ps.length<2;sel.onchange=applyPrinter;applyPrinter()}
+function applyPrinter(){const p=curPrinter();
+ document.querySelectorAll('input[name=color]').forEach(r=>{if(r.value==='color'){r.disabled=!p.color;if(!p.color&&r.checked)document.querySelector('input[name=color][value=bw]').checked=true}});
+ document.querySelectorAll('input[name=sides]').forEach(r=>{if(r.value==='two'){r.disabled=!p.duplex;if(!p.duplex&&r.checked)document.querySelector('input[name=sides][value=one]').checked=true}});
+ document.querySelectorAll('.seg label').forEach(l=>{l.style.opacity=l.querySelector('input').disabled?.4:''});updateEstimate()}
+document.querySelectorAll('input[name=color]').forEach(r=>r.addEventListener('change',updateEstimate));
+function updateEstimate(){const el=$('estimate');if(!el)return;const copies=Math.max(1,Math.min(10,parseInt($('copies').value)||1)),PRICE=unit();
  if(pdfFile){el.innerHTML=`${inr(PRICE)} per page × ${copies} cop${copies>1?'ies':'y'} — the exact total is shown when you continue.`;return}
  if(!photos.length){el.textContent='Add a document or photos to see your price.';return}
  const pages=$('layout').value==='collage'?Math.ceil(photos.length/MAX_PER_PAGE):photos.length;
  el.innerHTML=`${pages} page${pages>1?'s':''} × ${copies} cop${copies>1?'ies':'y'} × ${inr(PRICE)} = <b>${inr(pages*copies*PRICE)}</b>`}
 const val=n=>document.querySelector(`input[name=${n}]:checked`).value;
 document.querySelectorAll('input[name=sides]').forEach(r=>r.onchange=()=>{$('sidesHint').textContent=val('sides')==='two'?'Prints on both sides of the paper — uses half the sheets.':'Prints on the front of each sheet only.'});
-$('copies').oninput=updateEstimate;updateEstimate();
+$('copies').oninput=updateEstimate;setupPrinters();
 function render(){renderPhotos();renderPdf();updateEstimate()}
 function fmtSize(b){return b>1048576?(b/1048576).toFixed(1)+' MB':Math.max(1,Math.round(b/1024))+' KB'}
 function renderPdf(){const box=$('pdfBox');box.innerHTML='';$('layoutPanel').hidden=!!pdfFile;if(!pdfFile){return}
@@ -107,7 +115,7 @@ $('submit').onclick=async()=>{const status=$('status'),btn=$('submit');
    if($('layout').value==='collage'){const gs=groups();for(let i=0;i<gs.length;i++){status.textContent=`Arranging page ${i+1} of ${gs.length}…`;fd.append('files',await collageBlob(gs[i],$('orientation').value),`arranged-page-${i+1}.jpg`)}}
    else{for(let i=0;i<photos.length;i++){status.textContent=photos.length>1?`Optimising photo ${i+1} of ${photos.length}…`:'Optimising photo…';
      const f=await shrink(photos[i].file);fd.append('files',f,`photo-${i+1}.${f.type==='image/png'?'png':'jpg'}`)}}}
-  fd.append('copies',$('copies').value);fd.append('orientation',$('orientation').value);fd.append('sides',val('sides'));fd.append('color',val('color'));
+  fd.append('copies',$('copies').value);fd.append('orientation',$('orientation').value);fd.append('sides',val('sides'));fd.append('color',val('color'));if($('printer')&&$('printer').value)fd.append('printer',$('printer').value);
   const csrf=(await csrfP).csrf;
   const {ok,json:j}=await upload('/api/orders',fd,csrf,p=>{status.textContent=p<100?`Uploading… ${p}%`:'Checking your document…'});
   if(!ok)throw Error(j.error||'Could not create order.');

@@ -36,7 +36,7 @@ def install(duplex_ok=True, fail_on_page=None, refuse=False, queue_duplex=1):
     w32print.DocumentProperties = docprops
     w32ui = types.ModuleType("win32ui"); w32ui.CreateDCFromHandle = lambda h: state.setdefault("dc", FakeDC(log, fail_on_page))
     w32gui = types.ModuleType("win32gui")
-    def create_dc(drv, dev, devmode): state["devmodes"].append(devmode); return 99
+    def create_dc(drv, dev, devmode): state["devmodes"].append(devmode); log.append("dc:" + dev); return 99
     w32gui.CreateDC = create_dc
     w32con = types.ModuleType("win32con"); w32con.__dict__.update(con.__dict__)
     imgwin = types.ModuleType("PIL.ImageWin")
@@ -96,7 +96,15 @@ class PrinterTests(unittest.TestCase):
 
     def test_black_and_white_is_grey(self):
         p, log, st = install(); p.print_pdf_from_memory(pdf(1), 1, "one", "bw")
-        d = [x for x in log if x.startswith("draw:")][0]; r, g, b = eval(d[5:]); self.assertTrue(r == g == b)
+        d = [x for x in log if x.startswith("draw:")][0]; self.assertIsInstance(eval(d[5:]), int)   # 8-bit grey image, not RGB
+
+    def test_colour_job_stays_rgb(self):
+        p, log, st = install(); p.print_pdf_from_memory(pdf(1), 1, "one", "color")
+        d = [x for x in log if x.startswith("draw:")][0]; self.assertIsInstance(eval(d[5:]), tuple)
+
+    def test_per_job_printer_name_is_used(self):
+        p, log, st = install(); p.print_pdf_from_memory(pdf(1), 1, "one", "color", "EPSON L3250")
+        self.assertTrue(any("EPSON L3250" in x for x in log), log)
 
     def test_failure_aborts_job_and_reraises(self):
         p, log, st = install(fail_on_page=2)

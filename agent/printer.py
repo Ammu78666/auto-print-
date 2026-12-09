@@ -54,13 +54,13 @@ def _queue_duplex(printer):
         return None
 
 
-def print_pdf_from_memory(raw, copies, sides="one", color="color"):
+def print_pdf_from_memory(raw, copies, sides="one", color="color", printer_name=""):
     if os.name != "nt":
         raise RuntimeError("Windows printer driver is required.")
     import win32print, win32ui, win32gui
     from PIL import ImageWin
 
-    printer = os.environ.get("PRINTER_NAME", "") or win32print.GetDefaultPrinter()
+    printer = printer_name or os.environ.get("PRINTER_NAME", "") or win32print.GetDefaultPrinter()   # per-job printer chosen in the admin panel
     note = ""
     blank_back = False      # simulate one-sided on a two-sided queue by leaving every back page blank
     two_sided = False
@@ -102,11 +102,11 @@ def print_pdf_from_memory(raw, copies, sides="one", color="color"):
             if use_cache and page.number in cache:
                 return cache[page.number]
             # 300 dpi is plenty for A4 and 4x faster than rendering at 600 dpi; Windows scales it to the sheet
-            rdpi = min(300, max(72, dc.GetDeviceCaps(88)))
-            pix = page.get_pixmap(matrix=fitz.Matrix(rdpi / 72, rdpi / 72), alpha=False, colorspace=fitz.csRGB)
-            im = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
-            if color == "bw":
-                im = im.convert("L").convert("RGB")
+            rdpi = min(300 if len(doc) <= 10 else 240, max(72, dc.GetDeviceCaps(88)))   # big jobs: slightly lower dpi = much faster
+            bw = color == "bw"
+            # B&W is rendered straight to 8-bit grey: 3x less data to build and to spool than RGB
+            pix = page.get_pixmap(matrix=fitz.Matrix(rdpi / 72, rdpi / 72), alpha=False, colorspace=fitz.csGRAY if bw else fitz.csRGB)
+            im = Image.frombytes("L" if bw else "RGB", (pix.width, pix.height), pix.samples)
             if use_cache:
                 cache[page.number] = im
             return im
